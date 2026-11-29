@@ -117,7 +117,7 @@ KV = '''
             rounded_rectangle: [self.x, self.y, self.width, self.height, 12]
             width: 1.2
 
-# ===== ANALOG SENSOR CARD (A0 - A3: Top-Left Pin, Card Height - 10dp Font Centered Vertically, Bottom-Right Yellow Unit) =====
+# ===== ANALOG SENSOR CARD (A0 - A3: Editable Top-Left Name, Card Height - 10dp Value, +50% Yellow Unit) =====
 <AnalogCard>:
     size_hint: 1, None
     height: '56dp'
@@ -138,22 +138,23 @@ KV = '''
             rounded_rectangle: [self.x, self.y, self.width, self.height, 12]
             width: 1.2
 
-    # Top-left pin label (A0..A3)
+    # Editable top-left sensor name (default A0..A3)
     Label:
         text: root.pin_title
         color: [0.40, 0.86, 1.0, 1]
         font_size: '12sp'
         bold: True
-        size_hint: None, None
-        size: '34dp', '18dp'
+        size_hint: 0.70, None
+        height: '18dp'
         pos_hint: {'x': 0, 'top': 1}
         padding: ['8dp', '4dp', '0dp', '0dp']
         halign: 'left'
         valign: 'top'
         text_size: self.size
+        shorten: True
         selectable: False
 
-    # Right-to-left value (equal top/bottom gap) immediately before bottom-right yellow unit
+    # Right-to-left value immediately before bottom-right yellow unit (+50% larger unit font)
     BoxLayout:
         orientation: 'horizontal'
         size_hint: 1, 1
@@ -177,15 +178,15 @@ KV = '''
             id: unit_lbl
             text: root.unit_text
             color: [1.0, 0.92, 0.15, 1]
-            font_size: '13sp'
+            font_size: '20sp'
             bold: True
             size_hint: None, None
             size: (self.texture_size[0], self.texture_size[1]) if root.unit_text else (0, 0)
             pos_hint: {'y': 0}
-            padding: ['0dp', '0dp', '0dp', '4dp']
+            padding: ['0dp', '0dp', '0dp', '3dp']
             selectable: False
 
-# ===== CONTROL CARD (20% Reduced Height, Card with Title + ON/OFF Switch Button) =====
+# ===== CONTROL CARD =====
 <ControlCard>:
     orientation: 'vertical'
     spacing: '4dp'
@@ -238,6 +239,273 @@ KV = '''
                 size: self.size
                 radius: [9, 9, 9, 9]
 
+# ===== MAC CONFIG ROW INSIDE SETTINGS =====
+<MacConfigRow>:
+    orientation: 'vertical'
+    size_hint_y: None
+    height: '66dp'
+    spacing: '4dp'
+    padding: ['6dp', '4dp', '6dp', '4dp']
+    mac_id: 1
+    mac_text: ''
+    mac_enabled: False
+    mac_status: 'OFF'
+    canvas.before:
+        Color:
+            rgba: [0.06, 0.13, 0.23, 0.95]
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [10, 10, 10, 10]
+        Color:
+            rgba: [0.15, 0.82, 0.45, 0.85] if root.mac_status == 'Connected' else ([0.90, 0.60, 0.10, 0.85] if root.mac_status == 'Connecting...' else ([0.82, 0.22, 0.22, 0.75] if root.mac_enabled else [0.35, 0.42, 0.50, 0.45]))
+        Line:
+            rounded_rectangle: [self.x, self.y, self.width, self.height, 10]
+            width: 1.1
+
+    BoxLayout:
+        orientation: 'horizontal'
+        size_hint_y: None
+        height: '24dp'
+        spacing: '6dp'
+
+        Label:
+            text: f'MAC {root.mac_id}'
+            color: [0.39, 1.0, 0.85, 1]
+            bold: True
+            font_size: '13sp'
+            size_hint_x: None
+            width: '54dp'
+            halign: 'left'
+            valign: 'middle'
+            text_size: self.size
+            selectable: False
+
+        Label:
+            text: root.mac_status
+            color: [0.25, 0.96, 0.55, 1] if root.mac_status == 'Connected' else ([1.0, 0.75, 0.20, 1] if root.mac_status == 'Connecting...' else ([1.0, 0.42, 0.42, 1] if root.mac_enabled else [0.55, 0.62, 0.70, 1]))
+            bold: True
+            font_size: '12sp'
+            halign: 'left'
+            valign: 'middle'
+            text_size: self.size
+            selectable: False
+
+        Button:
+            text: 'ON' if root.mac_enabled else 'OFF'
+            background_normal: ''
+            background_color: [0, 0, 0, 0]
+            color: [0.04, 0.1, 0.18, 1] if root.mac_enabled else [0.85, 0.90, 0.96, 1]
+            bold: True
+            font_size: '12sp'
+            size_hint: None, None
+            size: '58dp', '24dp'
+            on_release: app.toggle_mac_enabled(root.mac_id)
+            canvas.before:
+                Color:
+                    rgba: [0.15, 0.82, 0.45, 1] if root.mac_enabled else [0.35, 0.40, 0.48, 0.95]
+                RoundedRectangle:
+                    pos: self.pos
+                    size: self.size
+                    radius: [8, 8, 8, 8]
+
+    CustomTextInput:
+        text: root.mac_text
+        hint_text: '98:D3:31:F4:XX:XX'
+        height: '30dp'
+        font_size: '13sp'
+        on_text: app.set_mac_address(root.mac_id, self.text)
+
+# ===== SWITCH -> MAC ASSIGNMENT ROW INSIDE ADVANCED SETTINGS =====
+<SwitchMacRow>:
+    orientation: 'horizontal'
+    size_hint_y: None
+    height: '38dp'
+    spacing: '6dp'
+    padding: ['8dp', '4dp', '8dp', '4dp']
+    switch_id: 1
+    switch_name: 'S1'
+    selected_mac: 1
+    canvas.before:
+        Color:
+            rgba: [0.06, 0.13, 0.23, 0.95]
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [8, 8, 8, 8]
+
+    Label:
+        text: f'S{root.switch_id} - {root.switch_name}'
+        color: [0.85, 0.92, 1.0, 1]
+        font_size: '13sp'
+        bold: True
+        halign: 'left'
+        valign: 'middle'
+        text_size: self.size
+        shorten: True
+        selectable: False
+
+    Button:
+        text: 'MAC 1'
+        background_normal: ''
+        background_color: [0, 0, 0, 0]
+        color: [0.04, 0.1, 0.18, 1] if root.selected_mac == 1 else [0.75, 0.84, 0.95, 1]
+        bold: True
+        font_size: '11sp'
+        size_hint_x: None
+        width: '54dp'
+        on_release: app.set_switch_mac(root.switch_id, 1)
+        canvas.before:
+            Color:
+                rgba: [0.39, 1.0, 0.85, 1] if root.selected_mac == 1 else [0.12, 0.22, 0.36, 1]
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [7, 7, 7, 7]
+
+    Button:
+        text: 'MAC 2'
+        background_normal: ''
+        background_color: [0, 0, 0, 0]
+        color: [0.04, 0.1, 0.18, 1] if root.selected_mac == 2 else [0.75, 0.84, 0.95, 1]
+        bold: True
+        font_size: '11sp'
+        size_hint_x: None
+        width: '54dp'
+        on_release: app.set_switch_mac(root.switch_id, 2)
+        canvas.before:
+            Color:
+                rgba: [0.39, 1.0, 0.85, 1] if root.selected_mac == 2 else [0.12, 0.22, 0.36, 1]
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [7, 7, 7, 7]
+
+    Button:
+        text: 'MAC 3'
+        background_normal: ''
+        background_color: [0, 0, 0, 0]
+        color: [0.04, 0.1, 0.18, 1] if root.selected_mac == 3 else [0.75, 0.84, 0.95, 1]
+        bold: True
+        font_size: '11sp'
+        size_hint_x: None
+        width: '54dp'
+        on_release: app.set_switch_mac(root.switch_id, 3)
+        canvas.before:
+            Color:
+                rgba: [0.39, 1.0, 0.85, 1] if root.selected_mac == 3 else [0.12, 0.22, 0.36, 1]
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [7, 7, 7, 7]
+
+# ===== ADVANCED SETTINGS POPUP (Switch -> MAC Routing) =====
+<AdvancedSettingsPopup>:
+    title: 'Advanced Settings (Switch -> MAC)'
+    title_color: [0.39, 1.0, 0.85, 1]
+    title_size: '16sp'
+    separator_color: [0.39, 1.0, 0.85, 1]
+    background_color: [0.11, 0.14, 0.18, 1]
+    size_hint: 0.95, 0.90
+    auto_dismiss: True
+
+    BoxLayout:
+        orientation: 'vertical'
+        padding: '10dp'
+        spacing: '8dp'
+
+        Label:
+            text: 'Select target HC-05 MAC (1 / 2 / 3) for each switch:'
+            color: [0.75, 0.85, 0.95, 1]
+            font_size: '12sp'
+            size_hint_y: None
+            height: '20dp'
+            halign: 'left'
+            valign: 'middle'
+            text_size: self.size
+            selectable: False
+
+        ScrollView:
+            bar_width: '5dp'
+            do_scroll_x: False
+            BoxLayout:
+                orientation: 'vertical'
+                spacing: '5dp'
+                size_hint_y: None
+                height: self.minimum_height
+
+                SwitchMacRow:
+                    switch_id: 1
+                    switch_name: app.s1_name
+                    selected_mac: app.s1_mac
+                SwitchMacRow:
+                    switch_id: 2
+                    switch_name: app.s2_name
+                    selected_mac: app.s2_mac
+                SwitchMacRow:
+                    switch_id: 3
+                    switch_name: app.s3_name
+                    selected_mac: app.s3_mac
+                SwitchMacRow:
+                    switch_id: 4
+                    switch_name: app.s4_name
+                    selected_mac: app.s4_mac
+                SwitchMacRow:
+                    switch_id: 5
+                    switch_name: app.s5_name
+                    selected_mac: app.s5_mac
+                SwitchMacRow:
+                    switch_id: 6
+                    switch_name: app.s6_name
+                    selected_mac: app.s6_mac
+                SwitchMacRow:
+                    switch_id: 7
+                    switch_name: app.s7_name
+                    selected_mac: app.s7_mac
+                SwitchMacRow:
+                    switch_id: 8
+                    switch_name: app.s8_name
+                    selected_mac: app.s8_mac
+                SwitchMacRow:
+                    switch_id: 9
+                    switch_name: app.s9_name
+                    selected_mac: app.s9_mac
+                SwitchMacRow:
+                    switch_id: 10
+                    switch_name: app.s10_name
+                    selected_mac: app.s10_mac
+                SwitchMacRow:
+                    switch_id: 11
+                    switch_name: app.s11_name
+                    selected_mac: app.s11_mac
+                SwitchMacRow:
+                    switch_id: 12
+                    switch_name: app.s12_name
+                    selected_mac: app.s12_mac
+                SwitchMacRow:
+                    switch_id: 13
+                    switch_name: app.s13_name
+                    selected_mac: app.s13_mac
+                SwitchMacRow:
+                    switch_id: 14
+                    switch_name: app.s14_name
+                    selected_mac: app.s14_mac
+                SwitchMacRow:
+                    switch_id: 15
+                    switch_name: app.s15_name
+                    selected_mac: app.s15_mac
+
+        Button:
+            text: 'Save & Back'
+            background_color: [0.0, 0.78, 0.32, 1]
+            background_normal: ''
+            color: [0.04, 0.1, 0.18, 1]
+            bold: True
+            font_size: '15sp'
+            size_hint_y: None
+            height: '44dp'
+            on_release: app.close_advanced_settings()
+
 # ===== DATA FORMAT POPUP =====
 <DataFormatPopup>:
     title: 'Data Format & Logic'
@@ -257,7 +525,7 @@ KV = '''
             bar_width: '5dp'
             do_scroll_x: False
             Label:
-                text: 'TX Format:\\n    <on_delay,off_delay,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15,force>\\\\n\\nExample:\\n    <1000,1000,1,0,0,1,0,0,1,0,0,0,0,0,0,1,0,0>\\\\n\\nRX Format:\\n    <A0,val>\\\\n, <A1,val>\\\\n, <A2,val>\\\\n, <A3,val>\\\\n\\nRules:\\n    - Switch ON = 1, OFF = 0 (S1 to S15)\\n    - Force Update sends force=1, then sends force=0 right after OK/DONE\\n    - Packets hold until OK or DONE reply arrives\\n    - When OK or DONE arrives, latest held packet is sent\\n    - Every 5s a null byte (0x00) checks BT connection health'
+                text: 'TX Format:\\n    <on_delay,off_delay,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15,force>\\\\n\\nExample:\\n    <1000,1000,1,0,0,1,0,0,1,0,0,0,0,0,0,1,0,0>\\\\n\\nRX Format:\\n    <A0,val>\\\\n, <A1,val>\\\\n, <A2,val>\\\\n, <A3,val>\\\\n\\nMulti-MAC Rules (MAC 1 - MAC 3):\\n    - Only MACs switched ON will connect\\n    - Each switch (S1-S15) routes to its assigned MAC in Advanced Settings\\n    - Force Update sends force=1 then force=0 (after OK/DONE) to all active MACs\\n    - Per-MAC ACK hold: packets hold until OK/DONE arrives on that MAC\\n    - Every 5s a null byte (0x00) checks each active BT link'
                 color: [0.8, 0.84, 0.96, 1]
                 font_size: '12sp'
                 halign: 'left'
@@ -290,17 +558,33 @@ KV = '''
         padding: '12dp'
         spacing: '6dp'
 
-        Label:
-            text: 'Controller Settings'
-            color: [0.39, 1.0, 0.85, 1]
-            bold: True
-            font_size: '18sp'
-            halign: 'left'
-            valign: 'middle'
-            text_size: self.size
+        BoxLayout:
+            orientation: 'horizontal'
             size_hint_y: None
             height: '26dp'
-            selectable: False
+            spacing: '6dp'
+
+            Label:
+                text: 'Controller Settings'
+                color: [0.39, 1.0, 0.85, 1]
+                bold: True
+                font_size: '17sp'
+                halign: 'left'
+                valign: 'middle'
+                text_size: self.size
+                selectable: False
+
+            Label:
+                text: app.settings_conn_summary
+                color: [1.0, 0.92, 0.15, 1]
+                bold: True
+                font_size: '12sp'
+                size_hint_x: None
+                width: '130dp'
+                halign: 'right'
+                valign: 'middle'
+                text_size: self.size
+                selectable: False
 
         Widget:
             size_hint_y: None
@@ -321,24 +605,45 @@ KV = '''
                 size_hint_y: None
                 height: self.minimum_height
 
+                # --- 3 MAC Configuration Section ---
+                Label:
+                    text: 'Bluetooth Devices (MAC 1 - MAC 3)'
+                    color: [0.39, 1.0, 0.85, 1]
+                    bold: True
+                    font_size: '14sp'
+                    halign: 'left'
+                    valign: 'middle'
+                    text_size: self.size
+                    size_hint_y: None
+                    height: '20dp'
+                    selectable: False
+
+                MacConfigRow:
+                    mac_id: 1
+                    mac_text: app.mac1
+                    mac_enabled: app.mac1_enabled
+                    mac_status: app.mac1_status
+
+                MacConfigRow:
+                    mac_id: 2
+                    mac_text: app.mac2
+                    mac_enabled: app.mac2_enabled
+                    mac_status: app.mac2_status
+
+                MacConfigRow:
+                    mac_id: 3
+                    mac_text: app.mac3
+                    mac_enabled: app.mac3_enabled
+                    mac_status: app.mac3_status
+
+                # --- Delays ---
                 GridLayout:
                     cols: 2
                     spacing: '6dp'
                     row_default_height: '34dp'
                     row_force_default: True
                     size_hint_y: None
-                    height: '114dp'
-
-                    Label:
-                        text: 'MAC Address (Editable)'
-                        color: [0.7, 0.8, 0.9, 1]
-                        halign: 'left'
-                        valign: 'middle'
-                        text_size: self.size
-                        selectable: False
-                    CustomTextInput:
-                        text: app.hc05_mac
-                        on_text: app.hc05_mac = self.text
+                    height: '74dp'
 
                     Label:
                         text: 'ON Delay (ms)'
@@ -362,8 +667,9 @@ KV = '''
                         text: app.off_delay
                         on_text: app.off_delay = self.text
 
+                # --- A0 - A3 Names & Units ---
                 Label:
-                    text: 'A0 - A3 Sensor Units'
+                    text: 'A0 - A3 Sensor Names & Units'
                     color: [1.0, 0.92, 0.15, 1]
                     bold: True
                     font_size: '14sp'
@@ -375,7 +681,7 @@ KV = '''
                     selectable: False
 
                 GridLayout:
-                    cols: 2
+                    cols: 3
                     spacing: '6dp'
                     row_default_height: '34dp'
                     row_force_default: True
@@ -383,53 +689,70 @@ KV = '''
                     height: '154dp'
 
                     Label:
-                        text: 'A0 Unit (e.g. V, C, %)'
-                        color: [0.7, 0.8, 0.9, 1]
-                        halign: 'left'
-                        valign: 'middle'
-                        text_size: self.size
+                        text: 'A0'
+                        color: [0.40, 0.86, 1.0, 1]
+                        bold: True
+                        size_hint_x: None
+                        width: '34dp'
                         selectable: False
+                    CustomTextInput:
+                        id: a0_name_input
+                        hint_text: 'Name (A0)'
+                        on_text: app.on_analog_meta_change('A0', 'name', self.text)
                     CustomTextInput:
                         id: a0_unit_input
-                        hint_text: 'Unit'
-                        on_text: app.on_unit_input_change('A0', self.text)
+                        hint_text: 'Unit (V, C)'
+                        on_text: app.on_analog_meta_change('A0', 'unit', self.text)
 
                     Label:
-                        text: 'A1 Unit (e.g. V, C, %)'
-                        color: [0.7, 0.8, 0.9, 1]
-                        halign: 'left'
-                        valign: 'middle'
-                        text_size: self.size
+                        text: 'A1'
+                        color: [0.40, 0.86, 1.0, 1]
+                        bold: True
+                        size_hint_x: None
+                        width: '34dp'
                         selectable: False
+                    CustomTextInput:
+                        id: a1_name_input
+                        hint_text: 'Name (A1)'
+                        on_text: app.on_analog_meta_change('A1', 'name', self.text)
                     CustomTextInput:
                         id: a1_unit_input
-                        hint_text: 'Unit'
-                        on_text: app.on_unit_input_change('A1', self.text)
+                        hint_text: 'Unit (V, C)'
+                        on_text: app.on_analog_meta_change('A1', 'unit', self.text)
 
                     Label:
-                        text: 'A2 Unit (e.g. V, C, %)'
-                        color: [0.7, 0.8, 0.9, 1]
-                        halign: 'left'
-                        valign: 'middle'
-                        text_size: self.size
+                        text: 'A2'
+                        color: [0.40, 0.86, 1.0, 1]
+                        bold: True
+                        size_hint_x: None
+                        width: '34dp'
                         selectable: False
+                    CustomTextInput:
+                        id: a2_name_input
+                        hint_text: 'Name (A2)'
+                        on_text: app.on_analog_meta_change('A2', 'name', self.text)
                     CustomTextInput:
                         id: a2_unit_input
-                        hint_text: 'Unit'
-                        on_text: app.on_unit_input_change('A2', self.text)
+                        hint_text: 'Unit (V, C)'
+                        on_text: app.on_analog_meta_change('A2', 'unit', self.text)
 
                     Label:
-                        text: 'A3 Unit (e.g. V, C, %)'
-                        color: [0.7, 0.8, 0.9, 1]
-                        halign: 'left'
-                        valign: 'middle'
-                        text_size: self.size
+                        text: 'A3'
+                        color: [0.40, 0.86, 1.0, 1]
+                        bold: True
+                        size_hint_x: None
+                        width: '34dp'
                         selectable: False
                     CustomTextInput:
+                        id: a3_name_input
+                        hint_text: 'Name (A3)'
+                        on_text: app.on_analog_meta_change('A3', 'name', self.text)
+                    CustomTextInput:
                         id: a3_unit_input
-                        hint_text: 'Unit'
-                        on_text: app.on_unit_input_change('A3', self.text)
+                        hint_text: 'Unit (V, C)'
+                        on_text: app.on_analog_meta_change('A3', 'unit', self.text)
 
+                # --- Switch Names (S1 - S15) ---
                 Label:
                     text: 'Switch Names (S1 - S15)'
                     color: [0.39, 1.0, 0.85, 1]
@@ -511,6 +834,18 @@ KV = '''
                         text: app.s15_name
                         on_text: app.s15_name = self.text
 
+                # --- Advanced Settings Button Bar (between Switch Edit Boxes & View Data Format) ---
+                Button:
+                    text: 'Advanced Settings (Switch -> MAC)'
+                    background_color: [0.12, 0.27, 0.42, 1]
+                    background_normal: ''
+                    color: [1.0, 0.92, 0.15, 1]
+                    bold: True
+                    font_size: '14sp'
+                    size_hint_y: None
+                    height: '40dp'
+                    on_release: app.open_advanced_settings()
+
                 Button:
                     text: 'View Data Format & Logic'
                     background_color: [0.1, 0.2, 0.3, 1]
@@ -549,7 +884,7 @@ BoxLayout:
         size_hint_y: None
         height: '48dp'
         bold: True
-        font_size: '18sp'
+        font_size: '16sp'
         color: [1, 1, 1, 1]
         bg_color: [0.85, 0.53, 0.1, 1]
         on_touch_up:
@@ -614,28 +949,28 @@ BoxLayout:
 
                 AnalogCard:
                     id: card_a0
-                    pin_title: 'A0'
+                    pin_title: app.a0_name if app.a0_name else 'A0'
                     val_text: app.a0_val if app.a0_val else '0.0'
                     unit_text: app.a0_unit
                     is_live: bool(app.a0_val)
 
                 AnalogCard:
                     id: card_a1
-                    pin_title: 'A1'
+                    pin_title: app.a1_name if app.a1_name else 'A1'
                     val_text: app.a1_val if app.a1_val else '0.0'
                     unit_text: app.a1_unit
                     is_live: bool(app.a1_val)
 
                 AnalogCard:
                     id: card_a2
-                    pin_title: 'A2'
+                    pin_title: app.a2_name if app.a2_name else 'A2'
                     val_text: app.a2_val if app.a2_val else '0.0'
                     unit_text: app.a2_unit
                     is_live: bool(app.a2_val)
 
                 AnalogCard:
                     id: card_a3
-                    pin_title: 'A3'
+                    pin_title: app.a3_name if app.a3_name else 'A3'
                     val_text: app.a3_val if app.a3_val else '0.0'
                     unit_text: app.a3_unit
                     is_live: bool(app.a3_val)
@@ -764,7 +1099,24 @@ class ControlCard(BoxLayout):
     is_on = BooleanProperty(False)
 
 
+class MacConfigRow(BoxLayout):
+    mac_id = NumericProperty(1)
+    mac_text = StringProperty('')
+    mac_enabled = BooleanProperty(False)
+    mac_status = StringProperty('OFF')
+
+
+class SwitchMacRow(BoxLayout):
+    switch_id = NumericProperty(1)
+    switch_name = StringProperty('S1')
+    selected_mac = NumericProperty(1)
+
+
 class SettingsPopup(Popup):
+    pass
+
+
+class AdvancedSettingsPopup(Popup):
     pass
 
 
@@ -772,14 +1124,54 @@ class DataFormatPopup(Popup):
     pass
 
 
+class MACChannel:
+    """Independent state container for one HC-05 Bluetooth connection."""
+
+    def __init__(self, mac_id):
+        self.mac_id = mac_id
+        self.bt_socket = None
+        self.bt_out = None
+        self.bt_in = None
+        self.is_connected = False
+        self.is_connecting = False
+        self.connected_mac = ""
+        self.waiting_ack = False
+        self.latest_held_packet = None
+        self.send_force_reset_on_ack = False
+        self.tx_lock = threading.Lock()
+        self.io_lock = threading.Lock()
+        self.conn_id = 0
+
+
 class BluetoothApp(App):
     ANALOG_UPDATE_INTERVAL = 0.25
     HEARTBEAT_INTERVAL = 5.0
     ANALOG_PINS = ("A0", "A1", "A2", "A3")
+    MAC_IDS = (1, 2, 3)
 
-    hc05_mac = StringProperty("98:D3:31:F4:XX:XX")
+    # 3 MAC Addresses, Enable toggles, and Live Statuses
+    mac1 = StringProperty("98:D3:31:F4:XX:XX")
+    mac2 = StringProperty("98:D3:31:F4:XX:02")
+    mac3 = StringProperty("98:D3:31:F4:XX:03")
+
+    mac1_enabled = BooleanProperty(True)
+    mac2_enabled = BooleanProperty(False)
+    mac3_enabled = BooleanProperty(False)
+
+    mac1_status = StringProperty("Disconnected")
+    mac2_status = StringProperty("OFF")
+    mac3_status = StringProperty("OFF")
+
+    settings_conn_summary = StringProperty("Connected: 0/1")
+
     on_delay = StringProperty("1000")
     off_delay = StringProperty("1000")
+
+    # A0 - A3 Editable Names, Live Values, and Units
+    a0_name = StringProperty("A0")
+    a1_name = StringProperty("A1")
+    a2_name = StringProperty("A2")
+    a3_name = StringProperty("A3")
 
     a0_val = StringProperty("")
     a1_val = StringProperty("")
@@ -791,6 +1183,7 @@ class BluetoothApp(App):
     a2_unit = StringProperty("")
     a3_unit = StringProperty("")
 
+    # S1 - S15 Names
     s1_name = StringProperty("S1")
     s2_name = StringProperty("S2")
     s3_name = StringProperty("S3")
@@ -807,6 +1200,7 @@ class BluetoothApp(App):
     s14_name = StringProperty("S14")
     s15_name = StringProperty("S15")
 
+    # S1 - S15 States
     s1_state = NumericProperty(0)
     s2_state = NumericProperty(0)
     s3_state = NumericProperty(0)
@@ -823,20 +1217,27 @@ class BluetoothApp(App):
     s14_state = NumericProperty(0)
     s15_state = NumericProperty(0)
 
+    # S1 - S15 Target MAC Assignments (1, 2, or 3)
+    s1_mac = NumericProperty(1)
+    s2_mac = NumericProperty(1)
+    s3_mac = NumericProperty(1)
+    s4_mac = NumericProperty(1)
+    s5_mac = NumericProperty(1)
+    s6_mac = NumericProperty(1)
+    s7_mac = NumericProperty(1)
+    s8_mac = NumericProperty(1)
+    s9_mac = NumericProperty(1)
+    s10_mac = NumericProperty(1)
+    s11_mac = NumericProperty(1)
+    s12_mac = NumericProperty(1)
+    s13_mac = NumericProperty(1)
+    s14_mac = NumericProperty(1)
+    s15_mac = NumericProperty(1)
+
     force_state = NumericProperty(0)
 
     def build(self):
-        self.bt_socket = None
-        self.bt_out = None
-        self.bt_in = None
-        self.is_connected = False
-        self.waiting_ack = False
-        self.latest_held_packet = None
-        self.is_connecting = False
-        self._send_force_reset_on_ack = False
-        self._tx_lock = threading.Lock()
-        self._io_lock = threading.Lock()
-        self._conn_id = 0
+        self.channels = {m_id: MACChannel(m_id) for m_id in self.MAC_IDS}
         self._syncing_popup = False
         self._is_paused = False
 
@@ -847,8 +1248,10 @@ class BluetoothApp(App):
         self.load_settings()
         self.root = Builder.load_string(KV)
         self.settings_popup = SettingsPopup()
+        self.advanced_settings_popup = AdvancedSettingsPopup()
         self.data_format_popup = DataFormatPopup()
-        self._apply_units_to_cards()
+        self._apply_analog_meta_to_cards()
+        self._refresh_all_status_ui()
         return self.root
 
     # ==========================================
@@ -884,15 +1287,16 @@ class BluetoothApp(App):
         return False
 
     def _kill_process_keep_in_recents(self):
-        """Cleanly close BT and kill process without removing from Recents so reopening relaunches fresh."""
+        """Cleanly close all BT channels and kill process without removing from Recents."""
         try:
             self.save_settings_to_file()
         except Exception:
             pass
-        try:
-            self._close_bt_resources()
-        except Exception:
-            pass
+        for m_id in self.MAC_IDS:
+            try:
+                self._close_bt_resources(m_id)
+            except Exception:
+                pass
         if is_real_android:
             try:
                 AndroidProcess.killProcess(AndroidProcess.myPid())
@@ -901,7 +1305,6 @@ class BluetoothApp(App):
         os._exit(0)
 
     def _delayed_lock_check(self):
-        """Recheck shortly after on_pause in case screen-off/keyguard flips right after pause."""
         for delay in (0.35, 0.85):
             time.sleep(delay)
             if not self._is_paused:
@@ -924,38 +1327,122 @@ class BluetoothApp(App):
         self._is_paused = False
 
     # ==========================================
-    # SENSOR UNITS (A0 - A3)
+    # SENSOR NAMES & UNITS (A0 - A3)
     # ==========================================
-    def _apply_units_to_cards(self):
+    def _apply_analog_meta_to_cards(self):
         if not self.root:
             return
         for idx in range(4):
             card_id = f"card_a{idx}"
             if card_id in self.root.ids:
+                name_val = getattr(self, f"a{idx}_name").strip()
+                self.root.ids[card_id].pin_title = name_val if name_val else f"A{idx}"
                 self.root.ids[card_id].unit_text = getattr(self, f"a{idx}_unit")
 
-    def on_unit_input_change(self, pin, text):
+    def on_analog_meta_change(self, pin, field, text):
         if self._syncing_popup:
             return
         clean = str(text).strip()
-        key = f"{pin.lower()}_unit"
+        key = f"{pin.lower()}_{field}"
         if hasattr(self, key):
             setattr(self, key, clean)
-        self._apply_units_to_cards()
+        self._apply_analog_meta_to_cards()
 
-    def _sync_units_from_popup(self):
+    def _sync_analog_meta_from_popup(self):
         if not hasattr(self, "settings_popup") or not self.settings_popup:
             return
         ids = self.settings_popup.ids
         for idx in range(4):
-            inp_id = f"a{idx}_unit_input"
-            if inp_id in ids:
-                setattr(self, f"a{idx}_unit", ids[inp_id].text.strip())
-        self._apply_units_to_cards()
+            n_id = f"a{idx}_name_input"
+            u_id = f"a{idx}_unit_input"
+            if n_id in ids:
+                txt = ids[n_id].text.strip()
+                setattr(self, f"a{idx}_name", txt if txt else f"A{idx}")
+            if u_id in ids:
+                setattr(self, f"a{idx}_unit", ids[u_id].text.strip())
+        self._apply_analog_meta_to_cards()
+
+    # ==========================================
+    # MULTI-MAC HELPERS & STATUS UI
+    # ==========================================
+    def get_mac_address(self, mac_id):
+        return getattr(self, f"mac{mac_id}").strip()
+
+    def set_mac_address(self, mac_id, text):
+        setattr(self, f"mac{mac_id}", str(text).strip())
+
+    def is_mac_enabled(self, mac_id):
+        return bool(getattr(self, f"mac{mac_id}_enabled"))
+
+    def toggle_mac_enabled(self, mac_id):
+        prop = f"mac{mac_id}_enabled"
+        new_state = not bool(getattr(self, prop))
+        setattr(self, prop, new_state)
+        self.save_settings_to_file()
+        if new_state:
+            self.log(f"[M{mac_id}] Enabled -> connecting...")
+            self._start_mac_connection(mac_id)
+        else:
+            self.log(f"[M{mac_id}] Disabled -> disconnecting...")
+            self._disconnect_mac(mac_id, status_text="OFF")
+        self._refresh_all_status_ui()
+
+    def set_switch_mac(self, switch_id, mac_id):
+        if 1 <= switch_id <= 15 and mac_id in self.MAC_IDS:
+            setattr(self, f"s{switch_id}_mac", int(mac_id))
+            self.save_settings_to_file()
+
+    @mainthread
+    def _set_mac_status(self, mac_id, text):
+        setattr(self, f"mac{mac_id}_status", text)
+        self._refresh_all_status_ui()
+
+    @mainthread
+    def _refresh_all_status_ui(self):
+        enabled_ids = [m for m in self.MAC_IDS if self.is_mac_enabled(m)]
+        connected_ids = [m for m in enabled_ids if self.channels[m].is_connected]
+        connecting_ids = [m for m in enabled_ids if self.channels[m].is_connecting and not self.channels[m].is_connected]
+
+        for m in self.MAC_IDS:
+            if not self.is_mac_enabled(m):
+                setattr(self, f"mac{m}_status", "OFF")
+            elif self.channels[m].is_connected:
+                setattr(self, f"mac{m}_status", "Connected")
+            elif self.channels[m].is_connecting:
+                setattr(self, f"mac{m}_status", "Connecting...")
+            else:
+                setattr(self, f"mac{m}_status", "Disconnected")
+
+        self.settings_conn_summary = f"Connected: {len(connected_ids)}/{len(enabled_ids)}"
+
+        if not self.root or "status_lbl" not in self.root.ids:
+            return
+
+        if not enabled_ids:
+            self.root.ids.status_lbl.text = "All MACs OFF (Enable in Settings)"
+            self.root.ids.status_lbl.bg_color = [0.40, 0.45, 0.52, 1]
+            return
+
+        conn_str = ", ".join(f"M{m}" for m in connected_ids)
+        if len(connected_ids) == len(enabled_ids):
+            self.root.ids.status_lbl.text = f"Connected ({conn_str})"
+            self.root.ids.status_lbl.bg_color = [0.0, 0.78, 0.32, 1]
+        elif connected_ids:
+            self.root.ids.status_lbl.text = f"Connected: {conn_str} ({len(connected_ids)}/{len(enabled_ids)})"
+            self.root.ids.status_lbl.bg_color = [0.85, 0.53, 0.1, 1]
+        elif connecting_ids:
+            try_str = ", ".join(f"M{m}" for m in connecting_ids)
+            self.root.ids.status_lbl.text = f"Connecting ({try_str})..."
+            self.root.ids.status_lbl.bg_color = [0.85, 0.53, 0.1, 1]
+        else:
+            en_str = ", ".join(f"M{m}" for m in enabled_ids)
+            self.root.ids.status_lbl.text = f"Disconnected ({en_str}) - Tap to Retry"
+            self.root.ids.status_lbl.bg_color = [0.82, 0.18, 0.18, 1]
 
     def on_start(self):
-        self.log("System Ready...")
-        self.log(f"Loaded MAC: {self.hc05_mac}")
+        self.log("System Ready (3-MAC Controller)...")
+        enabled_list = [f"M{m}:{self.get_mac_address(m)}" for m in self.MAC_IDS if self.is_mac_enabled(m)]
+        self.log("Active MACs: " + (", ".join(enabled_list) if enabled_list else "None"))
 
         if is_real_android:
             try:
@@ -968,98 +1455,173 @@ class BluetoothApp(App):
                     'android.permission.BLUETOOTH_ADMIN'
                 ])
                 self.update_status("Waiting for Permissions...", [0.85, 0.53, 0.1, 1])
-                Clock.schedule_once(lambda dt: threading.Thread(target=self.connect_bluetooth, daemon=True).start(), 4)
+                Clock.schedule_once(lambda dt: self.sync_mac_connections(), 4)
             except Exception:
-                Clock.schedule_once(lambda dt: threading.Thread(target=self.connect_bluetooth, daemon=True).start(), 1)
+                Clock.schedule_once(lambda dt: self.sync_mac_connections(), 1)
         else:
-            Clock.schedule_once(lambda dt: threading.Thread(target=self.connect_bluetooth, daemon=True).start(), 1)
+            Clock.schedule_once(lambda dt: self.sync_mac_connections(), 1)
 
-    def _close_bt_resources(self):
-        with self._io_lock:
-            for stream in (self.bt_in, self.bt_out, self.bt_socket):
+    def _close_bt_resources(self, mac_id):
+        ch = self.channels[mac_id]
+        with ch.io_lock:
+            for stream in (ch.bt_in, ch.bt_out, ch.bt_socket):
                 if stream:
                     try:
                         stream.close()
                     except Exception:
                         pass
-            self.bt_in = None
-            self.bt_out = None
-            self.bt_socket = None
+            ch.bt_in = None
+            ch.bt_out = None
+            ch.bt_socket = None
 
-    def _handle_connection_lost(self, conn_id, reason="Connection lost"):
-        """Safely mark Bluetooth disconnected if this matches the active connection."""
-        with self._tx_lock:
-            if conn_id != self._conn_id or not self.is_connected:
+    def _disconnect_mac(self, mac_id, status_text="Disconnected"):
+        ch = self.channels[mac_id]
+        with ch.tx_lock:
+            ch.conn_id += 1
+            ch.is_connected = False
+            ch.is_connecting = False
+            ch.connected_mac = ""
+            ch.waiting_ack = False
+            ch.latest_held_packet = None
+            ch.send_force_reset_on_ack = False
+        self._close_bt_resources(mac_id)
+        self._set_mac_status(mac_id, status_text)
+
+    def _handle_connection_lost(self, mac_id, conn_id, reason="Connection lost"):
+        ch = self.channels[mac_id]
+        with ch.tx_lock:
+            if conn_id != ch.conn_id or not ch.is_connected:
                 return
-            self.is_connected = False
-            self.waiting_ack = False
-            self.latest_held_packet = None
-            self._send_force_reset_on_ack = False
+            ch.is_connected = False
+            ch.is_connecting = False
+            ch.connected_mac = ""
+            ch.waiting_ack = False
+            ch.latest_held_packet = None
+            ch.send_force_reset_on_ack = False
 
-        self._close_bt_resources()
-        self.update_status("Disconnected", [0.82, 0.18, 0.18, 1])
-        self.log(f"BT Disconnected ({reason})")
+        self._close_bt_resources(mac_id)
+        self._set_mac_status(mac_id, "Disconnected" if self.is_mac_enabled(mac_id) else "OFF")
+        self.log(f"[M{mac_id}] Disconnected ({reason})")
+
+    def _start_mac_connection(self, mac_id):
+        if not self.is_mac_enabled(mac_id):
+            self._disconnect_mac(mac_id, status_text="OFF")
+            return
+        ch = self.channels[mac_id]
+        target_mac = self.get_mac_address(mac_id)
+        if ch.is_connected and ch.connected_mac == target_mac:
+            return
+        if ch.is_connecting:
+            return
+        if ch.is_connected and ch.connected_mac != target_mac:
+            self._disconnect_mac(mac_id, status_text="Disconnected")
+
+        ch.is_connecting = True
+        self._set_mac_status(mac_id, "Connecting...")
+        threading.Thread(target=self.connect_bluetooth, args=(mac_id,), daemon=True).start()
+
+    def sync_mac_connections(self):
+        """Connect only enabled MACs; disconnect disabled or address-changed MACs."""
+        for m_id in self.MAC_IDS:
+            if self.is_mac_enabled(m_id):
+                self._start_mac_connection(m_id)
+            else:
+                self._disconnect_mac(m_id, status_text="OFF")
+        self._refresh_all_status_ui()
 
     def reconnect_bluetooth(self):
-        if self.is_connected:
-            self.log("Already connected. Ignoring reconnect request.")
+        """Reconnect any enabled MACs that are currently disconnected."""
+        enabled_ids = [m for m in self.MAC_IDS if self.is_mac_enabled(m)]
+        if not enabled_ids:
+            self.log("All MACs are OFF. Enable a MAC in Settings.")
             return
-        if self.is_connecting:
-            self.log("Reconnect already in progress...")
-            return
 
-        self.is_connecting = True
-        self.log("Manual reconnect requested...")
-        self.update_status("Reconnecting...", [0.85, 0.53, 0.1, 1])
+        restarted = []
+        for m_id in enabled_ids:
+            ch = self.channels[m_id]
+            if not ch.is_connected and not ch.is_connecting:
+                self._disconnect_mac(m_id, status_text="Connecting...")
+                self._start_mac_connection(m_id)
+                restarted.append(f"M{m_id}")
 
-        with self._tx_lock:
-            self._conn_id += 1
-            self.is_connected = False
-            self.waiting_ack = False
-            self.latest_held_packet = None
-            self._send_force_reset_on_ack = False
+        if restarted:
+            self.log("Manual reconnect -> " + ", ".join(restarted))
+        else:
+            self.log("All active MACs are already connected or connecting.")
 
-        self._close_bt_resources()
-        threading.Thread(target=self.connect_bluetooth, daemon=True).start()
-
+    # ==========================================
+    # PERSISTENCE (bt_settings.json)
+    # ==========================================
     def load_settings(self):
         if os.path.exists("bt_settings.json"):
             try:
                 with open("bt_settings.json", "r") as f:
                     data = json.load(f)
-                    if "mac" in data:
-                        self.hc05_mac = data["mac"]
+
+                    # Migrate legacy single "mac" to mac1 if needed
+                    if "mac1" in data:
+                        self.mac1 = str(data["mac1"]).strip()
+                    elif "mac" in data:
+                        self.mac1 = str(data["mac"]).strip()
+                    if "mac2" in data:
+                        self.mac2 = str(data["mac2"]).strip()
+                    if "mac3" in data:
+                        self.mac3 = str(data["mac3"]).strip()
+
+                    for m_id in self.MAC_IDS:
+                        en_key = f"mac{m_id}_enabled"
+                        if en_key in data:
+                            setattr(self, en_key, bool(data[en_key]))
+
                     if "on_delay" in data:
-                        self.on_delay = data["on_delay"]
+                        self.on_delay = str(data["on_delay"])
                     if "off_delay" in data:
-                        self.off_delay = data["off_delay"]
+                        self.off_delay = str(data["off_delay"])
+
                     for idx in range(4):
+                        n_key = f"a{idx}_name"
+                        if n_key in data and str(data[n_key]).strip():
+                            setattr(self, n_key, str(data[n_key]).strip())
                         u_key = f"a{idx}_unit"
                         if u_key in data:
                             setattr(self, u_key, str(data[u_key]).strip())
+
                     for i in range(1, 16):
                         n_key = f"s{i}_name"
                         if n_key in data:
-                            setattr(self, n_key, data[n_key])
+                            setattr(self, n_key, str(data[n_key]))
                         s_key = f"s{i}_state"
                         if s_key in data:
                             setattr(self, s_key, 1 if int(data[s_key]) else 0)
+                        m_key = f"s{i}_mac"
+                        if m_key in data:
+                            m_val = int(data[m_key])
+                            if m_val in self.MAC_IDS:
+                                setattr(self, m_key, m_val)
             except Exception:
                 pass
 
     def save_settings_to_file(self):
-        self._sync_units_from_popup()
+        self._sync_analog_meta_from_popup()
         data = {
-            "mac": self.hc05_mac.strip(),
+            "mac1": self.mac1.strip(),
+            "mac2": self.mac2.strip(),
+            "mac3": self.mac3.strip(),
+            "mac1_enabled": bool(self.mac1_enabled),
+            "mac2_enabled": bool(self.mac2_enabled),
+            "mac3_enabled": bool(self.mac3_enabled),
             "on_delay": self.on_delay,
             "off_delay": self.off_delay,
         }
         for idx in range(4):
+            n_key = f"a{idx}_name"
             u_key = f"a{idx}_unit"
+            data[n_key] = getattr(self, n_key).strip() or f"A{idx}"
             data[u_key] = getattr(self, u_key).strip()
         for i in range(1, 16):
             data[f"s{i}_name"] = getattr(self, f"s{i}_name")
             data[f"s{i}_state"] = int(getattr(self, f"s{i}_state"))
+            data[f"s{i}_mac"] = int(getattr(self, f"s{i}_mac"))
 
         try:
             with open("bt_settings.json", "w") as f:
@@ -1067,40 +1629,68 @@ class BluetoothApp(App):
         except Exception:
             pass
 
+    # ==========================================
+    # POPUPS
+    # ==========================================
     def open_settings(self):
         self._syncing_popup = True
         ids = self.settings_popup.ids
         for idx in range(4):
-            inp_id = f"a{idx}_unit_input"
-            if inp_id in ids:
-                ids[inp_id].text = getattr(self, f"a{idx}_unit")
+            n_id = f"a{idx}_name_input"
+            u_id = f"a{idx}_unit_input"
+            if n_id in ids:
+                ids[n_id].text = getattr(self, f"a{idx}_name")
+            if u_id in ids:
+                ids[u_id].text = getattr(self, f"a{idx}_unit")
         self._syncing_popup = False
+        self._refresh_all_status_ui()
         self.settings_popup.open()
+
+    def open_advanced_settings(self):
+        self.advanced_settings_popup.open()
+
+    def close_advanced_settings(self):
+        self.save_settings_to_file()
+        self.advanced_settings_popup.dismiss()
 
     def show_data_format_popup(self):
         self.data_format_popup.open()
 
     def save_and_close_settings(self):
-        with self._tx_lock:
-            self._send_force_reset_on_ack = False
+        for m_id in self.MAC_IDS:
+            with self.channels[m_id].tx_lock:
+                self.channels[m_id].send_force_reset_on_ack = False
         self.force_state = 0
         self.save_settings_to_file()
-        self.send_full_state()
+        self.sync_mac_connections()
+        for m_id in self.MAC_IDS:
+            if self.is_mac_enabled(m_id) and self.channels[m_id].is_connected:
+                self.send_full_state(mac_id=m_id)
         self.settings_popup.dismiss()
 
     def force_update_and_close(self):
         self.save_settings_to_file()
         self.force_state = 1
-        with self._tx_lock:
-            self._send_force_reset_on_ack = True
-        self.log("Force Update (1) -> sending now; will send 0 right after OK/DONE")
-        self.send_full_state()
+        sent_any = False
+        for m_id in self.MAC_IDS:
+            if not self.is_mac_enabled(m_id):
+                continue
+            with self.channels[m_id].tx_lock:
+                self.channels[m_id].send_force_reset_on_ack = True
+            self.log(f"[M{m_id}] Force Update (1) -> sending now; will send 0 after OK/DONE")
+            self.send_full_state(mac_id=m_id, force_val=1)
+            sent_any = True
+        if not sent_any:
+            self.log("No MAC enabled for Force Update.")
         self.force_state = 0
         try:
             self.settings_popup.dismiss()
         except Exception:
             pass
 
+    # ==========================================
+    # LOG & STATUS HELPERS
+    # ==========================================
     @mainthread
     def log(self, msg):
         if not self.root or "log_container" not in self.root.ids:
@@ -1135,8 +1725,10 @@ class BluetoothApp(App):
         self.root.ids.status_lbl.text = text
         self.root.ids.status_lbl.bg_color = bg_color
 
+    # ==========================================
+    # ANALOG TELEMETRY (A0 - A3, 0.25s THROTTLE)
+    # ==========================================
     def _commit_analog_ui(self, pin):
-        """Render the latest stored RX value for A0..A3 onto the card."""
         self._analog_flush_events[pin] = None
         val = self._latest_analog_rx.get(pin)
         if val is None:
@@ -1148,7 +1740,6 @@ class BluetoothApp(App):
 
     @mainthread
     def _queue_analog_rx(self, pin, val):
-        """Store latest RX reading and update A0..A3 card at most once every 0.25s."""
         self._latest_analog_rx[pin] = val
         now = time.monotonic()
         elapsed = now - self._analog_last_ui_time[pin]
@@ -1163,7 +1754,6 @@ class BluetoothApp(App):
             )
 
     def _parse_analog_packet(self, line):
-        """Parse `<A0,val>`..`<A3,val>` (also accepts `A0,val`..`A3,val`) and queue 0.25s UI update."""
         s = str(line).strip()
         if s.startswith("<") and s.endswith(">"):
             s = s[1:-1].strip()
@@ -1177,14 +1767,30 @@ class BluetoothApp(App):
             return True
         return False
 
-    def connect_bluetooth(self):
-        mac = self.hc05_mac.strip()
-        self.log(f"Connecting to {mac}...")
-        self.update_status("Connecting...", [0.85, 0.53, 0.1, 1])
+    # ==========================================
+    # PER-MAC BLUETOOTH CONNECTION, HEARTBEAT & RX
+    # ==========================================
+    def connect_bluetooth(self, mac_id):
+        ch = self.channels[mac_id]
+        mac = self.get_mac_address(mac_id)
 
-        with self._tx_lock:
-            self._conn_id += 1
-            active_conn_id = self._conn_id
+        if not self.is_mac_enabled(mac_id):
+            ch.is_connecting = False
+            self._set_mac_status(mac_id, "OFF")
+            return
+
+        if not mac or "XX" in mac.upper():
+            ch.is_connecting = False
+            self._set_mac_status(mac_id, "Disconnected")
+            self.log(f"[M{mac_id}] Set valid MAC in Settings")
+            return
+
+        self.log(f"[M{mac_id}] Connecting to {mac}...")
+        self._set_mac_status(mac_id, "Connecting...")
+
+        with ch.tx_lock:
+            ch.conn_id += 1
+            active_conn_id = ch.conn_id
 
         try:
             if is_real_android:
@@ -1194,124 +1800,144 @@ class BluetoothApp(App):
                 sock = device.createRfcommSocketToServiceRecord(spp_uuid)
                 adapter.cancelDiscovery()
                 sock.connect()
-                with self._io_lock:
-                    self.bt_socket = sock
-                    self.bt_out = sock.getOutputStream()
-                    self.bt_in = BufferedReader(InputStreamReader(sock.getInputStream()))
-                self.is_connected = True
+                if not self.is_mac_enabled(mac_id) or active_conn_id != ch.conn_id:
+                    try:
+                        sock.close()
+                    except Exception:
+                        pass
+                    return
+                with ch.io_lock:
+                    ch.bt_socket = sock
+                    ch.bt_out = sock.getOutputStream()
+                    ch.bt_in = BufferedReader(InputStreamReader(sock.getInputStream()))
+                ch.is_connected = True
+                ch.connected_mac = mac
             else:
                 if hasattr(socket, 'AF_BLUETOOTH'):
                     sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
                     sock.connect((mac, 1))
-                    with self._io_lock:
-                        self.bt_socket = sock
-                    self.is_connected = True
+                    with ch.io_lock:
+                        ch.bt_socket = sock
+                    ch.is_connected = True
+                    ch.connected_mac = mac
                 else:
-                    self.log("AF_BLUETOOTH missing. Simulated Mode.")
+                    self.log(f"[M{mac_id}] AF_BLUETOOTH missing. Simulated Mode.")
 
-            if self.is_connected:
-                threading.Thread(target=self.listen_for_ack, args=(active_conn_id,), daemon=True).start()
-                threading.Thread(target=self.connection_heartbeat_loop, args=(active_conn_id,), daemon=True).start()
-                self.update_status("Connected via Bluetooth!", [0.0, 0.78, 0.32, 1])
-                self.log("HC-05 Connected Successfully!")
+            if ch.is_connected:
+                ch.is_connecting = False
+                threading.Thread(
+                    target=self.listen_for_ack, args=(mac_id, active_conn_id), daemon=True
+                ).start()
+                threading.Thread(
+                    target=self.connection_heartbeat_loop, args=(mac_id, active_conn_id), daemon=True
+                ).start()
+                self._set_mac_status(mac_id, "Connected")
+                self.log(f"[M{mac_id}] Connected Successfully ({mac})")
 
         except Exception as e:
-            self.is_connected = False
-            self._close_bt_resources()
-            self.update_status("Disconnected", [0.82, 0.18, 0.18, 1])
-            self.log(f"Failed: {str(e)}")
+            ch.is_connected = False
+            ch.connected_mac = ""
+            self._close_bt_resources(mac_id)
+            self._set_mac_status(mac_id, "Disconnected" if self.is_mac_enabled(mac_id) else "OFF")
+            self.log(f"[M{mac_id}] Failed: {str(e)}")
 
         finally:
-            self.is_connecting = False
+            ch.is_connecting = False
+            self._refresh_all_status_ui()
 
-    def connection_heartbeat_loop(self, conn_id):
-        """Every 5 seconds send a single null byte (0x00) to detect dropped Bluetooth links."""
-        while self.is_connected and conn_id == self._conn_id:
+    def connection_heartbeat_loop(self, mac_id, conn_id):
+        """Every 5 seconds send a single null byte (0x00) on this MAC to detect dropped links."""
+        ch = self.channels[mac_id]
+        while ch.is_connected and conn_id == ch.conn_id and self.is_mac_enabled(mac_id):
             for _ in range(int(self.HEARTBEAT_INTERVAL / 0.5)):
-                if not self.is_connected or conn_id != self._conn_id:
+                if not ch.is_connected or conn_id != ch.conn_id or not self.is_mac_enabled(mac_id):
                     return
                 time.sleep(0.5)
 
-            if not self.is_connected or conn_id != self._conn_id:
+            if not ch.is_connected or conn_id != ch.conn_id or not self.is_mac_enabled(mac_id):
                 return
 
             try:
-                with self._io_lock:
-                    if not self.bt_socket:
+                with ch.io_lock:
+                    if not ch.bt_socket:
                         raise IOError("Socket closed")
                     if is_real_android:
-                        if not self.bt_socket.isConnected() or not self.bt_out:
+                        if not ch.bt_socket.isConnected() or not ch.bt_out:
                             raise IOError("Socket not connected")
-                        # Single raw null byte (0x00) outside <...>\n framing
-                        self.bt_out.write(0)
-                        self.bt_out.flush()
+                        ch.bt_out.write(0)
+                        ch.bt_out.flush()
                     else:
-                        self.bt_socket.send(b'\x00')
+                        ch.bt_socket.send(b'\x00')
             except Exception as e:
-                self._handle_connection_lost(conn_id, f"Heartbeat failed: {e}")
+                self._handle_connection_lost(mac_id, conn_id, f"Heartbeat failed: {e}")
                 return
 
-    def _on_reply_received(self, recv_data):
-        """Release reply lock on OK/DONE, then send held packet or force=0 reset packet."""
+    def _on_reply_received(self, mac_id, recv_data):
+        """Parse A0..A3 telemetry and release per-MAC ACK lock on OK/DONE."""
         self._parse_analog_packet(recv_data)
 
         upper = recv_data.upper()
         if "OK" not in upper and "DONE" not in upper:
             return
 
+        ch = self.channels[mac_id]
         held_to_send = None
         send_force_reset = False
-        with self._tx_lock:
-            self.waiting_ack = False
-            if self.latest_held_packet is not None:
-                held_to_send = self.latest_held_packet
-                self.latest_held_packet = None
-            elif self._send_force_reset_on_ack:
-                self._send_force_reset_on_ack = False
+        with ch.tx_lock:
+            ch.waiting_ack = False
+            if ch.latest_held_packet is not None:
+                held_to_send = ch.latest_held_packet
+                ch.latest_held_packet = None
+            elif ch.send_force_reset_on_ack:
+                ch.send_force_reset_on_ack = False
                 send_force_reset = True
 
         if held_to_send is not None:
-            self.log(f"Reply received -> Sending latest held packet: {held_to_send}")
-            self._transmit_packet(held_to_send)
+            self.log(f"[M{mac_id}] Reply -> Sending held: {held_to_send}")
+            self._transmit_packet(mac_id, held_to_send)
         elif send_force_reset:
             reset_pkt = self.build_state_message(force_val=0)
-            self.log(f"Reply received -> Sending force=0 packet: {reset_pkt}")
-            self._transmit_packet(reset_pkt)
+            self.log(f"[M{mac_id}] Reply -> Sending force=0: {reset_pkt}")
+            self._transmit_packet(mac_id, reset_pkt)
 
-    def listen_for_ack(self, conn_id):
-        while self.is_connected and conn_id == self._conn_id and self.bt_socket:
+    def listen_for_ack(self, mac_id, conn_id):
+        ch = self.channels[mac_id]
+        while ch.is_connected and conn_id == ch.conn_id and ch.bt_socket:
             try:
                 if is_real_android:
-                    bt_in = self.bt_in
+                    bt_in = ch.bt_in
                     if bt_in is None:
                         break
                     if bt_in.ready():
                         recv_data = bt_in.readLine()
                         if recv_data is None:
-                            self._handle_connection_lost(conn_id, "Stream EOF")
+                            self._handle_connection_lost(mac_id, conn_id, "Stream EOF")
                             return
                         clean = recv_data.strip()
                         if clean:
-                            self.log(f"RCV: {clean}")
-                            self._on_reply_received(clean)
+                            self.log(f"[M{mac_id}] RCV: {clean}")
+                            self._on_reply_received(mac_id, clean)
                     else:
                         time.sleep(0.05)
                 else:
-                    raw = self.bt_socket.recv(1024)
+                    raw = ch.bt_socket.recv(1024)
                     if not raw:
-                        self._handle_connection_lost(conn_id, "Socket closed")
+                        self._handle_connection_lost(mac_id, conn_id, "Socket closed")
                         return
                     recv_data = raw.decode("utf-8", errors="ignore").strip()
                     if recv_data:
                         for line in recv_data.splitlines():
                             clean = line.strip()
                             if clean:
-                                self.log(f"RCV: {clean}")
-                                self._on_reply_received(clean)
+                                self.log(f"[M{mac_id}] RCV: {clean}")
+                                self._on_reply_received(mac_id, clean)
             except Exception as e:
-                self._handle_connection_lost(conn_id, f"Read error: {e}")
+                self._handle_connection_lost(mac_id, conn_id, f"Read error: {e}")
                 return
 
+    # ==========================================
+    # PACKET BUILDING & TARGETED TX
+    # ==========================================
     def build_state_message(self, force_val=None):
         on_d = str(self.on_delay).strip() or "1000"
         off_d = str(self.off_delay).strip() or "1000"
@@ -1322,50 +1948,58 @@ class BluetoothApp(App):
         parts.append(str(f_val))
         return "<" + ",".join(parts) + ">"
 
-    def send_full_state(self, force_val=None):
+    def send_full_state(self, mac_id=1, force_val=None):
         packet = self.build_state_message(force_val=force_val)
-        self.send_data(packet)
+        self.send_data(mac_id, packet)
 
-    def _transmit_packet(self, packet):
-        """Transmit `<...>\n` and set `waiting_ack = True` until `OK` or `DONE` arrives."""
-        conn_id = self._conn_id
-        if self.is_connected and self.bt_socket:
+    def _transmit_packet(self, mac_id, packet):
+        ch = self.channels[mac_id]
+        conn_id = ch.conn_id
+        if not self.is_mac_enabled(mac_id):
+            self.log(f"[M{mac_id}] OFF (packet not sent): {packet}")
+            return
+
+        if ch.is_connected and ch.bt_socket:
             try:
                 msg = packet + "\n"
-                with self._io_lock:
-                    if not self.bt_socket:
+                with ch.io_lock:
+                    if not ch.bt_socket:
                         raise IOError("Socket closed")
                     if is_real_android:
                         java_msg = JavaString(msg).getBytes()
-                        self.bt_out.write(java_msg)
-                        self.bt_out.flush()
+                        ch.bt_out.write(java_msg)
+                        ch.bt_out.flush()
                     else:
-                        self.bt_socket.send(msg.encode("utf-8"))
+                        ch.bt_socket.send(msg.encode("utf-8"))
 
-                with self._tx_lock:
-                    self.waiting_ack = True
-                self.log(f"SENT: {packet} (waiting OK/DONE)")
+                with ch.tx_lock:
+                    ch.waiting_ack = True
+                self.log(f"[M{mac_id}] SENT: {packet} (waiting OK/DONE)")
             except Exception as e:
-                self._handle_connection_lost(conn_id, f"Write failed: {e}")
+                self._handle_connection_lost(mac_id, conn_id, f"Write failed: {e}")
         else:
-            self.log(f"Simulated SENT: {packet}")
+            self.log(f"[M{mac_id}] Offline/Simulated SENT: {packet}")
 
-    def send_data(self, data):
-        """Hold latest packet while waiting for OK/DONE; send immediately when free."""
-        with self._tx_lock:
-            if self.waiting_ack:
-                self.latest_held_packet = data
-                self.log(f"HELD (waiting OK/DONE): {data}")
+    def send_data(self, mac_id, data):
+        ch = self.channels[mac_id]
+        with ch.tx_lock:
+            if ch.waiting_ack:
+                ch.latest_held_packet = data
+                self.log(f"[M{mac_id}] HELD (waiting OK/DONE): {data}")
                 return
-        self._transmit_packet(data)
+        self._transmit_packet(mac_id, data)
 
     def toggle_card(self, card_id):
+        target_mac = 1
         if 1 <= card_id <= 15:
             prop = f"s{card_id}_state"
             new_val = 0 if int(getattr(self, prop)) else 1
             setattr(self, prop, new_val)
+            target_mac = int(getattr(self, f"s{card_id}_mac"))
+            if target_mac not in self.MAC_IDS:
+                target_mac = 1
             self.save_settings_to_file()
-        self.send_full_state()
+        self.send_full_state(mac_id=target_mac)
 
     def on_stop(self):
         self.save_settings_to_file()
@@ -1375,19 +2009,14 @@ class BluetoothApp(App):
             self._analog_flush_events[pin] = None
         if self.root and "log_container" in self.root.ids:
             self.root.ids.log_container.clear_widgets()
-        with self._tx_lock:
-            self._conn_id += 1
-            self.latest_held_packet = None
-            self.waiting_ack = False
-            self._send_force_reset_on_ack = False
-            self.is_connected = False
-        self._close_bt_resources()
+        for m_id in self.MAC_IDS:
+            self._disconnect_mac(m_id, status_text="OFF")
 
 
 if __name__ == "__main__":
     try:
         BluetoothApp().run()
-    except Exception as e:
+    except Exception:
         import traceback
         with open("crash_log.txt", "w") as f:
             f.write(traceback.format_exc())
