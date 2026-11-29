@@ -89,21 +89,28 @@ KV = '''
             rounded_rectangle: [self.x, self.y, self.width, self.height, 25]
             width: 2
 
+# ===== ROUNDED CONNECTION BAR (Matches Settings Button Shape & Height) =====
 <StatusLabel@Label>:
     bg_color: [0.82, 0.18, 0.18, 1]
     selectable: False
+    halign: 'center'
+    valign: 'middle'
+    text_size: self.size
+    shorten: True
+    padding: ['10dp', '0dp']
     canvas.before:
         Color:
             rgba: self.bg_color
-        Rectangle:
+        RoundedRectangle:
             pos: self.pos
             size: self.size
+            radius: [18, 18, 18, 18]
 
-# ===== LOG VIEW CARD (Compact Rounded Card + ScrollView) =====
+# ===== LOG VIEW CARD (Extra Compact Rounded Card + ScrollView) =====
 <LogCard>:
     orientation: 'vertical'
-    padding: ['10dp', '5dp', '10dp', '5dp']
-    spacing: '3dp'
+    padding: ['10dp', '4dp', '10dp', '4dp']
+    spacing: '2dp'
     canvas.before:
         Color:
             rgba: [0.04, 0.09, 0.18, 0.95]
@@ -117,10 +124,10 @@ KV = '''
             rounded_rectangle: [self.x, self.y, self.width, self.height, 12]
             width: 1.2
 
-# ===== ANALOG SENSOR CARD (A0 - A3: Editable Top-Left Name, Card Height - 10dp Value, +50% Yellow Unit) =====
+# ===== ANALOG SENSOR CARD (A0 - A5: Editable Top-Left Name, Card Height - 10dp Value, +50% Yellow Unit) =====
 <AnalogCard>:
     size_hint: 1, None
-    height: '56dp'
+    height: '54dp'
     pin_title: 'A0'
     val_text: '0.0'
     unit_text: ''
@@ -138,7 +145,7 @@ KV = '''
             rounded_rectangle: [self.x, self.y, self.width, self.height, 12]
             width: 1.2
 
-    # Editable top-left sensor name (default A0..A3)
+    # Editable top-left sensor name (default A0..A5)
     Label:
         text: root.pin_title
         color: [0.40, 0.86, 1.0, 1]
@@ -192,7 +199,7 @@ KV = '''
     spacing: '4dp'
     padding: ['6dp', '5dp', '6dp', '5dp']
     size_hint_y: None
-    height: '60dp'
+    height: '58dp'
     card_name: 'S1'
     card_id: 1
     is_on: False
@@ -525,7 +532,7 @@ KV = '''
             bar_width: '5dp'
             do_scroll_x: False
             Label:
-                text: 'TX Format:\\n    <on_delay,off_delay,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15,force>\\\\n\\nExample:\\n    <1000,1000,1,0,0,1,0,0,1,0,0,0,0,0,0,1,0,0>\\\\n\\nRX Format:\\n    <A0,val>\\\\n, <A1,val>\\\\n, <A2,val>\\\\n, <A3,val>\\\\n\\nMulti-MAC Rules (MAC 1 - MAC 3):\\n    - Only MACs switched ON will connect\\n    - Each switch (S1-S15) routes to its assigned MAC in Advanced Settings\\n    - Force Update sends force=1 then force=0 (after OK/DONE) to all active MACs\\n    - Per-MAC ACK hold: packets hold until OK/DONE arrives on that MAC\\n    - Every 5s a null byte (0x00) checks each active BT link'
+                text: 'TX Format:\\n    <on_delay,off_delay,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15,force>\\\\n\\nExample:\\n    <1000,1000,1,0,0,1,0,0,1,0,0,0,0,0,0,1,0,0>\\\\n\\nRX Format:\\n    <A0,val>\\\\n, <A1,val>\\\\n, <A2,val>\\\\n,\\n    <A3,val>\\\\n, <A4,val>\\\\n, <A5,val>\\\\n\\nMulti-MAC Rules (MAC 1 - MAC 3):\\n    - Only MACs switched ON will connect\\n    - Each switch (S1-S15) routes to its assigned MAC in Advanced Settings\\n    - Force Update sends force=1 then force=0 (after OK/DONE) to all active MACs\\n    - Per-MAC ACK hold: packets hold until OK/DONE arrives on that MAC\\n    - Every 5s a null byte (0x00) checks each active BT link'
                 color: [0.8, 0.84, 0.96, 1]
                 font_size: '12sp'
                 halign: 'left'
@@ -667,9 +674,9 @@ KV = '''
                         text: app.off_delay
                         on_text: app.off_delay = self.text
 
-                # --- A0 - A3 Names & Units ---
+                # --- A0 - A5 Names & Units ---
                 Label:
-                    text: 'A0 - A3 Sensor Names & Units'
+                    text: 'A0 - A5 Sensor Names & Units'
                     color: [1.0, 0.92, 0.15, 1]
                     bold: True
                     font_size: '14sp'
@@ -686,7 +693,7 @@ KV = '''
                     row_default_height: '34dp'
                     row_force_default: True
                     size_hint_y: None
-                    height: '154dp'
+                    height: '234dp'
 
                     Label:
                         text: 'A0'
@@ -751,6 +758,38 @@ KV = '''
                         id: a3_unit_input
                         hint_text: 'Unit (V, C)'
                         on_text: app.on_analog_meta_change('A3', 'unit', self.text)
+
+                    Label:
+                        text: 'A4'
+                        color: [0.40, 0.86, 1.0, 1]
+                        bold: True
+                        size_hint_x: None
+                        width: '34dp'
+                        selectable: False
+                    CustomTextInput:
+                        id: a4_name_input
+                        hint_text: 'Name (A4)'
+                        on_text: app.on_analog_meta_change('A4', 'name', self.text)
+                    CustomTextInput:
+                        id: a4_unit_input
+                        hint_text: 'Unit (V, C)'
+                        on_text: app.on_analog_meta_change('A4', 'unit', self.text)
+
+                    Label:
+                        text: 'A5'
+                        color: [0.40, 0.86, 1.0, 1]
+                        bold: True
+                        size_hint_x: None
+                        width: '34dp'
+                        selectable: False
+                    CustomTextInput:
+                        id: a5_name_input
+                        hint_text: 'Name (A5)'
+                        on_text: app.on_analog_meta_change('A5', 'name', self.text)
+                    CustomTextInput:
+                        id: a5_unit_input
+                        hint_text: 'Unit (V, C)'
+                        on_text: app.on_analog_meta_change('A5', 'unit', self.text)
 
                 # --- Switch Names (S1 - S15) ---
                 Label:
@@ -878,22 +917,40 @@ KV = '''
 BoxLayout:
     orientation: 'vertical'
 
-    StatusLabel:
-        id: status_lbl
-        text: 'System Starting...'
+    # Top Row: Rounded Connection Bar (Left) + Rounded Settings Button (Right, same 40dp height, fixed 140dp width)
+    BoxLayout:
+        orientation: 'horizontal'
         size_hint_y: None
-        height: '48dp'
-        bold: True
-        font_size: '16sp'
-        color: [1, 1, 1, 1]
-        bg_color: [0.85, 0.53, 0.1, 1]
-        on_touch_up:
-            if self.collide_point(*args[1].pos): app.reconnect_bluetooth()
+        height: '52dp'
+        padding: ['10dp', '8dp', '10dp', '4dp']
+        spacing: '8dp'
 
-    # Compact Log View Card occupying remaining space above A0-A3 block
+        StatusLabel:
+            id: status_lbl
+            text: 'System Starting...'
+            size_hint_x: 1
+            size_hint_y: None
+            height: '40dp'
+            bold: True
+            font_size: '14sp'
+            color: [1, 1, 1, 1]
+            bg_color: [0.85, 0.53, 0.1, 1]
+            on_touch_up:
+                if self.collide_point(*args[1].pos): app.reconnect_bluetooth()
+
+        RoundedButton:
+            text: 'Settings'
+            size_hint: None, None
+            size: '140dp', '40dp'
+            bg_color: [0.39, 1.0, 0.85, 1]
+            bold: True
+            font_size: '16sp'
+            on_release: app.open_settings()
+
+    # Extra Compact Log View Card occupying remaining space above A0-A5 block
     BoxLayout:
         size_hint_y: 1
-        padding: ['10dp', '6dp', '10dp', '0dp']
+        padding: ['10dp', '4dp', '10dp', '0dp']
 
         LogCard:
             Label:
@@ -902,7 +959,7 @@ BoxLayout:
                 font_size: '10sp'
                 bold: True
                 size_hint_y: None
-                height: '14dp'
+                height: '13dp'
                 halign: 'left'
                 valign: 'middle'
                 text_size: self.size
@@ -926,24 +983,24 @@ BoxLayout:
                     spacing: '2dp'
                     padding: ['2dp', '2dp', '6dp', '2dp']
 
-    # Centered Cards Block with 8dp gap above A0-A3 grid
+    # Cards Block (6 Analog RX Cards A0-A5 + 15 Switch Cards S1-S15) with Safe Bottom Gap for Android Navigation
     BoxLayout:
         orientation: 'vertical'
         size_hint_y: None
         height: self.minimum_height
-        padding: ['10dp', '8dp', '10dp', '0dp']
+        padding: ['10dp', '6dp', '10dp', '24dp']
 
         BoxLayout:
             orientation: 'vertical'
-            spacing: '6dp'
+            spacing: '5dp'
             size_hint_y: None
             height: self.minimum_height
 
-            # 2x2 Analog Sensor Cards Grid (A0, A1 / A2, A3)
+            # 2x3 Analog Sensor Cards Grid (A0, A1 / A2, A3 / A4, A5)
             GridLayout:
                 cols: 2
-                rows: 2
-                spacing: '6dp'
+                rows: 3
+                spacing: '5dp'
                 size_hint_y: None
                 height: self.minimum_height
 
@@ -975,11 +1032,25 @@ BoxLayout:
                     unit_text: app.a3_unit
                     is_live: bool(app.a3_val)
 
+                AnalogCard:
+                    id: card_a4
+                    pin_title: app.a4_name if app.a4_name else 'A4'
+                    val_text: app.a4_val if app.a4_val else '0.0'
+                    unit_text: app.a4_unit
+                    is_live: bool(app.a4_val)
+
+                AnalogCard:
+                    id: card_a5
+                    pin_title: app.a5_name if app.a5_name else 'A5'
+                    val_text: app.a5_val if app.a5_val else '0.0'
+                    unit_text: app.a5_unit
+                    is_live: bool(app.a5_val)
+
             # Main 3x4 Switch Grid (S1 - S12)
             GridLayout:
                 cols: 3
                 rows: 4
-                spacing: '6dp'
+                spacing: '5dp'
                 size_hint_y: None
                 height: self.minimum_height
 
@@ -1036,7 +1107,7 @@ BoxLayout:
             GridLayout:
                 cols: 3
                 rows: 1
-                spacing: '6dp'
+                spacing: '5dp'
                 size_hint_y: None
                 height: self.minimum_height
 
@@ -1052,33 +1123,6 @@ BoxLayout:
                     card_name: app.s15_name
                     card_id: 15
                     is_on: bool(app.s15_state)
-
-    # Settings button centered between last switch row and bottom Android bar
-    BoxLayout:
-        orientation: 'vertical'
-        size_hint_y: None
-        height: '68dp'
-        padding: ['10dp', '0dp', '10dp', '12dp']
-
-        Widget:
-            size_hint_y: 1
-
-        AnchorLayout:
-            size_hint_y: None
-            height: '40dp'
-            anchor_x: 'center'
-            anchor_y: 'center'
-            RoundedButton:
-                text: 'Settings'
-                size_hint: None, None
-                size: '140dp', '38dp'
-                bg_color: [0.39, 1.0, 0.85, 1]
-                bold: True
-                font_size: '16sp'
-                on_release: app.open_settings()
-
-        Widget:
-            size_hint_y: 1
 '''
 
 
@@ -1146,7 +1190,7 @@ class MACChannel:
 class BluetoothApp(App):
     ANALOG_UPDATE_INTERVAL = 0.25
     HEARTBEAT_INTERVAL = 5.0
-    ANALOG_PINS = ("A0", "A1", "A2", "A3")
+    ANALOG_PINS = ("A0", "A1", "A2", "A3", "A4", "A5")
     MAC_IDS = (1, 2, 3)
 
     # 3 MAC Addresses, Enable toggles, and Live Statuses
@@ -1167,21 +1211,27 @@ class BluetoothApp(App):
     on_delay = StringProperty("1000")
     off_delay = StringProperty("1000")
 
-    # A0 - A3 Editable Names, Live Values, and Units
+    # A0 - A5 Editable Names, Live Values, and Units
     a0_name = StringProperty("A0")
     a1_name = StringProperty("A1")
     a2_name = StringProperty("A2")
     a3_name = StringProperty("A3")
+    a4_name = StringProperty("A4")
+    a5_name = StringProperty("A5")
 
     a0_val = StringProperty("")
     a1_val = StringProperty("")
     a2_val = StringProperty("")
     a3_val = StringProperty("")
+    a4_val = StringProperty("")
+    a5_val = StringProperty("")
 
     a0_unit = StringProperty("")
     a1_unit = StringProperty("")
     a2_unit = StringProperty("")
     a3_unit = StringProperty("")
+    a4_unit = StringProperty("")
+    a5_unit = StringProperty("")
 
     # S1 - S15 Names
     s1_name = StringProperty("S1")
@@ -1327,12 +1377,12 @@ class BluetoothApp(App):
         self._is_paused = False
 
     # ==========================================
-    # SENSOR NAMES & UNITS (A0 - A3)
+    # SENSOR NAMES & UNITS (A0 - A5)
     # ==========================================
     def _apply_analog_meta_to_cards(self):
         if not self.root:
             return
-        for idx in range(4):
+        for idx in range(len(self.ANALOG_PINS)):
             card_id = f"card_a{idx}"
             if card_id in self.root.ids:
                 name_val = getattr(self, f"a{idx}_name").strip()
@@ -1352,7 +1402,7 @@ class BluetoothApp(App):
         if not hasattr(self, "settings_popup") or not self.settings_popup:
             return
         ids = self.settings_popup.ids
-        for idx in range(4):
+        for idx in range(len(self.ANALOG_PINS)):
             n_id = f"a{idx}_name_input"
             u_id = f"a{idx}_unit_input"
             if n_id in ids:
@@ -1419,7 +1469,7 @@ class BluetoothApp(App):
             return
 
         if not enabled_ids:
-            self.root.ids.status_lbl.text = "All MACs OFF (Enable in Settings)"
+            self.root.ids.status_lbl.text = "All MACs OFF"
             self.root.ids.status_lbl.bg_color = [0.40, 0.45, 0.52, 1]
             return
 
@@ -1436,11 +1486,11 @@ class BluetoothApp(App):
             self.root.ids.status_lbl.bg_color = [0.85, 0.53, 0.1, 1]
         else:
             en_str = ", ".join(f"M{m}" for m in enabled_ids)
-            self.root.ids.status_lbl.text = f"Disconnected ({en_str}) - Tap to Retry"
+            self.root.ids.status_lbl.text = f"Disconnected ({en_str})"
             self.root.ids.status_lbl.bg_color = [0.82, 0.18, 0.18, 1]
 
     def on_start(self):
-        self.log("System Ready (3-MAC Controller)...")
+        self.log("System Ready (3-MAC, A0-A5 Controller)...")
         enabled_list = [f"M{m}:{self.get_mac_address(m)}" for m in self.MAC_IDS if self.is_mac_enabled(m)]
         self.log("Active MACs: " + (", ".join(enabled_list) if enabled_list else "None"))
 
@@ -1558,7 +1608,6 @@ class BluetoothApp(App):
                 with open("bt_settings.json", "r") as f:
                     data = json.load(f)
 
-                    # Migrate legacy single "mac" to mac1 if needed
                     if "mac1" in data:
                         self.mac1 = str(data["mac1"]).strip()
                     elif "mac" in data:
@@ -1578,7 +1627,7 @@ class BluetoothApp(App):
                     if "off_delay" in data:
                         self.off_delay = str(data["off_delay"])
 
-                    for idx in range(4):
+                    for idx in range(len(self.ANALOG_PINS)):
                         n_key = f"a{idx}_name"
                         if n_key in data and str(data[n_key]).strip():
                             setattr(self, n_key, str(data[n_key]).strip())
@@ -1613,7 +1662,7 @@ class BluetoothApp(App):
             "on_delay": self.on_delay,
             "off_delay": self.off_delay,
         }
-        for idx in range(4):
+        for idx in range(len(self.ANALOG_PINS)):
             n_key = f"a{idx}_name"
             u_key = f"a{idx}_unit"
             data[n_key] = getattr(self, n_key).strip() or f"A{idx}"
@@ -1635,7 +1684,7 @@ class BluetoothApp(App):
     def open_settings(self):
         self._syncing_popup = True
         ids = self.settings_popup.ids
-        for idx in range(4):
+        for idx in range(len(self.ANALOG_PINS)):
             n_id = f"a{idx}_name_input"
             u_id = f"a{idx}_unit_input"
             if n_id in ids:
@@ -1726,7 +1775,7 @@ class BluetoothApp(App):
         self.root.ids.status_lbl.bg_color = bg_color
 
     # ==========================================
-    # ANALOG TELEMETRY (A0 - A3, 0.25s THROTTLE)
+    # ANALOG TELEMETRY (A0 - A5, 0.25s THROTTLE)
     # ==========================================
     def _commit_analog_ui(self, pin):
         self._analog_flush_events[pin] = None
@@ -1873,7 +1922,7 @@ class BluetoothApp(App):
                 return
 
     def _on_reply_received(self, mac_id, recv_data):
-        """Parse A0..A3 telemetry and release per-MAC ACK lock on OK/DONE."""
+        """Parse A0..A5 telemetry and release per-MAC ACK lock on OK/DONE."""
         self._parse_analog_packet(recv_data)
 
         upper = recv_data.upper()
