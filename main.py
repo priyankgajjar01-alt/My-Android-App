@@ -117,7 +117,7 @@ KV = '''
             rounded_rectangle: [self.x, self.y, self.width, self.height, 12]
             width: 1.2
 
-# ===== ANALOG SENSOR CARD (A0 - A3: Top-Left Pin, Right-to-Left Value + Bottom-Right Yellow Unit) =====
+# ===== ANALOG SENSOR CARD (A0 - A3: Top-Left Pin, Card Height - 10dp Font Centered Vertically, Bottom-Right Yellow Unit) =====
 <AnalogCard>:
     size_hint: 1, None
     height: '56dp'
@@ -153,23 +153,23 @@ KV = '''
         text_size: self.size
         selectable: False
 
-    # Right-to-left value immediately before bottom-right yellow unit
+    # Right-to-left value (equal top/bottom gap) immediately before bottom-right yellow unit
     BoxLayout:
         orientation: 'horizontal'
         size_hint: 1, 1
-        pos_hint: {'x': 0, 'y': 0}
-        padding: ['8dp', '4dp', '8dp', '5dp']
+        pos_hint: {'center_x': 0.5, 'center_y': 0.5}
+        padding: ['8dp', '0dp', '8dp', '0dp']
         spacing: '2dp' if root.unit_text else 0
 
         Label:
             text: root.val_text
             color: [0.25, 0.96, 0.55, 1] if root.is_live else [0.55, 0.60, 0.66, 1]
-            font_size: dp(28) if len(root.val_text) <= 4 else (dp(23) if len(root.val_text) <= 6 else dp(18))
+            font_size: max(dp(12), root.height - dp(10))
             bold: True
             size_hint: 1, 1
             text_size: self.size
             halign: 'right'
-            valign: 'bottom'
+            valign: 'middle'
             shorten: False
             selectable: False
 
@@ -182,7 +182,7 @@ KV = '''
             size_hint: None, None
             size: (self.texture_size[0], self.texture_size[1]) if root.unit_text else (0, 0)
             pos_hint: {'y': 0}
-            padding: ['0dp', '0dp', '0dp', '3dp']
+            padding: ['0dp', '0dp', '0dp', '4dp']
             selectable: False
 
 # ===== CONTROL CARD (20% Reduced Height, Card with Title + ON/OFF Switch Button) =====
