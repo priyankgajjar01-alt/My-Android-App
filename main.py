@@ -25,6 +25,9 @@ if platform == 'android':
         InputStreamReader = autoclass('java.io.InputStreamReader')
         BufferedReader = autoclass('java.io.BufferedReader')
         JavaString = autoclass('java.lang.String')
+        PythonActivity = autoclass('org.kivy.android.PythonActivity')
+        Context = autoclass('android.content.Context')
+        AndroidProcess = autoclass('android.os.Process')
         is_real_android = True
     except Exception as e:
         print("JNI Loading Error:", e)
@@ -96,11 +99,11 @@ KV = '''
             pos: self.pos
             size: self.size
 
-# ===== LOG VIEW CARD (Replaces Monitor Box with Rounded Card + ScrollView) =====
+# ===== LOG VIEW CARD (Compact Rounded Card + ScrollView) =====
 <LogCard>:
     orientation: 'vertical'
-    padding: ['10dp', '6dp', '10dp', '6dp']
-    spacing: '4dp'
+    padding: ['10dp', '5dp', '10dp', '5dp']
+    spacing: '3dp'
     canvas.before:
         Color:
             rgba: [0.04, 0.09, 0.18, 0.95]
@@ -114,10 +117,10 @@ KV = '''
             rounded_rectangle: [self.x, self.y, self.width, self.height, 12]
             width: 1.2
 
-# ===== ANALOG SENSOR CARD (A0 / A1: Grey 0.0 Preview, Green Live Value & Green Unit) =====
+# ===== ANALOG SENSOR CARD (A0 - A3: Top-Left Pin, Right-to-Left Value + Bottom-Right Yellow Unit) =====
 <AnalogCard>:
-    size_hint: 0.5, None
-    height: '64dp'
+    size_hint: 1, None
+    height: '56dp'
     pin_title: 'A0'
     val_text: '0.0'
     unit_text: ''
@@ -135,6 +138,7 @@ KV = '''
             rounded_rectangle: [self.x, self.y, self.width, self.height, 12]
             width: 1.2
 
+    # Top-left pin label (A0..A3)
     Label:
         text: root.pin_title
         color: [0.40, 0.86, 1.0, 1]
@@ -149,35 +153,36 @@ KV = '''
         text_size: self.size
         selectable: False
 
+    # Right-to-left value immediately before bottom-right yellow unit
     BoxLayout:
         orientation: 'horizontal'
         size_hint: 1, 1
-        pos_hint: {'center_x': 0.5, 'center_y': 0.5}
-        padding: ['28dp', '0dp', '10dp', '0dp']
-        spacing: '4dp'
+        pos_hint: {'x': 0, 'y': 0}
+        padding: ['8dp', '4dp', '8dp', '5dp']
+        spacing: '2dp' if root.unit_text else 0
 
         Label:
             text: root.val_text
             color: [0.25, 0.96, 0.55, 1] if root.is_live else [0.55, 0.60, 0.66, 1]
-            font_size: max(dp(12), root.height - dp(10))
+            font_size: dp(28) if len(root.val_text) <= 4 else (dp(23) if len(root.val_text) <= 6 else dp(18))
             bold: True
             size_hint: 1, 1
-            halign: 'right'
-            valign: 'middle'
             text_size: self.size
-            shorten: True
+            halign: 'right'
+            valign: 'bottom'
+            shorten: False
             selectable: False
 
         Label:
             id: unit_lbl
             text: root.unit_text
-            color: [0.25, 0.96, 0.55, 1]
-            font_size: '16sp'
+            color: [1.0, 0.92, 0.15, 1]
+            font_size: '13sp'
             bold: True
-            size_hint_x: None
-            width: (self.texture_size[0] + dp(4)) if root.unit_text else 0
-            size_hint_y: 1
-            text_size: None, None
+            size_hint: None, None
+            size: (self.texture_size[0], self.texture_size[1]) if root.unit_text else (0, 0)
+            pos_hint: {'y': 0}
+            padding: ['0dp', '0dp', '0dp', '3dp']
             selectable: False
 
 # ===== CONTROL CARD (20% Reduced Height, Card with Title + ON/OFF Switch Button) =====
@@ -186,7 +191,7 @@ KV = '''
     spacing: '4dp'
     padding: ['6dp', '5dp', '6dp', '5dp']
     size_hint_y: None
-    height: '62dp'
+    height: '60dp'
     card_name: 'S1'
     card_id: 1
     is_on: False
@@ -252,7 +257,7 @@ KV = '''
             bar_width: '5dp'
             do_scroll_x: False
             Label:
-                text: 'TX Format:\\n    <on_delay,off_delay,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15,force>\\\\n\\nExample:\\n    <1000,1000,1,0,0,1,0,0,1,0,0,0,0,0,0,1,0,0>\\\\n\\nRX Format:\\n    <A0,val>\\\\n and <A1,val>\\\\n\\nRules:\\n    - Switch ON = 1, OFF = 0 (S1 to S15)\\n    - Force Update sends force=1, then sends force=0 right after OK/DONE\\n    - Packets hold until OK or DONE reply arrives\\n    - When OK or DONE arrives, latest held packet is sent'
+                text: 'TX Format:\\n    <on_delay,off_delay,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15,force>\\\\n\\nExample:\\n    <1000,1000,1,0,0,1,0,0,1,0,0,0,0,0,0,1,0,0>\\\\n\\nRX Format:\\n    <A0,val>\\\\n, <A1,val>\\\\n, <A2,val>\\\\n, <A3,val>\\\\n\\nRules:\\n    - Switch ON = 1, OFF = 0 (S1 to S15)\\n    - Force Update sends force=1, then sends force=0 right after OK/DONE\\n    - Packets hold until OK or DONE reply arrives\\n    - When OK or DONE arrives, latest held packet is sent\\n    - Every 5s a null byte (0x00) checks BT connection health'
                 color: [0.8, 0.84, 0.96, 1]
                 font_size: '12sp'
                 halign: 'left'
@@ -358,8 +363,8 @@ KV = '''
                         on_text: app.off_delay = self.text
 
                 Label:
-                    text: 'A0 & A1 Sensor Units'
-                    color: [0.40, 0.86, 1.0, 1]
+                    text: 'A0 - A3 Sensor Units'
+                    color: [1.0, 0.92, 0.15, 1]
                     bold: True
                     font_size: '14sp'
                     halign: 'left'
@@ -375,7 +380,7 @@ KV = '''
                     row_default_height: '34dp'
                     row_force_default: True
                     size_hint_y: None
-                    height: '74dp'
+                    height: '154dp'
 
                     Label:
                         text: 'A0 Unit (e.g. V, C, %)'
@@ -400,6 +405,30 @@ KV = '''
                         id: a1_unit_input
                         hint_text: 'Unit'
                         on_text: app.on_unit_input_change('A1', self.text)
+
+                    Label:
+                        text: 'A2 Unit (e.g. V, C, %)'
+                        color: [0.7, 0.8, 0.9, 1]
+                        halign: 'left'
+                        valign: 'middle'
+                        text_size: self.size
+                        selectable: False
+                    CustomTextInput:
+                        id: a2_unit_input
+                        hint_text: 'Unit'
+                        on_text: app.on_unit_input_change('A2', self.text)
+
+                    Label:
+                        text: 'A3 Unit (e.g. V, C, %)'
+                        color: [0.7, 0.8, 0.9, 1]
+                        halign: 'left'
+                        valign: 'middle'
+                        text_size: self.size
+                        selectable: False
+                    CustomTextInput:
+                        id: a3_unit_input
+                        hint_text: 'Unit'
+                        on_text: app.on_unit_input_change('A3', self.text)
 
                 Label:
                     text: 'Switch Names (S1 - S15)'
@@ -518,27 +547,27 @@ BoxLayout:
         id: status_lbl
         text: 'System Starting...'
         size_hint_y: None
-        height: '52dp'
+        height: '48dp'
         bold: True
-        font_size: '19sp'
+        font_size: '18sp'
         color: [1, 1, 1, 1]
         bg_color: [0.85, 0.53, 0.1, 1]
-        on_touch_up: 
+        on_touch_up:
             if self.collide_point(*args[1].pos): app.reconnect_bluetooth()
 
-    # Log View Card occupying monitor space with 10dp gap above A0/A1 row
+    # Compact Log View Card occupying remaining space above A0-A3 block
     BoxLayout:
         size_hint_y: 1
-        padding: ['10dp', '8dp', '10dp', '0dp']
+        padding: ['10dp', '6dp', '10dp', '0dp']
 
         LogCard:
             Label:
                 text: 'LOG VIEW'
                 color: [0.40, 0.86, 1.0, 1]
-                font_size: '11sp'
+                font_size: '10sp'
                 bold: True
                 size_hint_y: None
-                height: '16dp'
+                height: '14dp'
                 halign: 'left'
                 valign: 'middle'
                 text_size: self.size
@@ -562,12 +591,12 @@ BoxLayout:
                     spacing: '2dp'
                     padding: ['2dp', '2dp', '6dp', '2dp']
 
-    # Centered Cards Block with 10dp gap above A0/A1 row
+    # Centered Cards Block with 8dp gap above A0-A3 grid
     BoxLayout:
         orientation: 'vertical'
         size_hint_y: None
         height: self.minimum_height
-        padding: ['10dp', '10dp', '10dp', '0dp']
+        padding: ['10dp', '8dp', '10dp', '0dp']
 
         BoxLayout:
             orientation: 'vertical'
@@ -575,12 +604,13 @@ BoxLayout:
             size_hint_y: None
             height: self.minimum_height
 
-            # Row above S1: 2 Analog Sensor Cards (A0 & A1) fitted cleanly in 1 row
-            BoxLayout:
-                orientation: 'horizontal'
+            # 2x2 Analog Sensor Cards Grid (A0, A1 / A2, A3)
+            GridLayout:
+                cols: 2
+                rows: 2
                 spacing: '6dp'
                 size_hint_y: None
-                height: '64dp'
+                height: self.minimum_height
 
                 AnalogCard:
                     id: card_a0
@@ -595,6 +625,20 @@ BoxLayout:
                     val_text: app.a1_val if app.a1_val else '0.0'
                     unit_text: app.a1_unit
                     is_live: bool(app.a1_val)
+
+                AnalogCard:
+                    id: card_a2
+                    pin_title: 'A2'
+                    val_text: app.a2_val if app.a2_val else '0.0'
+                    unit_text: app.a2_unit
+                    is_live: bool(app.a2_val)
+
+                AnalogCard:
+                    id: card_a3
+                    pin_title: 'A3'
+                    val_text: app.a3_val if app.a3_val else '0.0'
+                    unit_text: app.a3_unit
+                    is_live: bool(app.a3_val)
 
             # Main 3x4 Switch Grid (S1 - S12)
             GridLayout:
@@ -678,21 +722,21 @@ BoxLayout:
     BoxLayout:
         orientation: 'vertical'
         size_hint_y: None
-        height: '76dp'
-        padding: ['10dp', '0dp', '10dp', '14dp']
+        height: '68dp'
+        padding: ['10dp', '0dp', '10dp', '12dp']
 
         Widget:
             size_hint_y: 1
 
         AnchorLayout:
             size_hint_y: None
-            height: '42dp'
+            height: '40dp'
             anchor_x: 'center'
             anchor_y: 'center'
             RoundedButton:
                 text: 'Settings'
                 size_hint: None, None
-                size: '140dp', '40dp'
+                size: '140dp', '38dp'
                 bg_color: [0.39, 1.0, 0.85, 1]
                 bold: True
                 font_size: '16sp'
@@ -730,6 +774,8 @@ class DataFormatPopup(Popup):
 
 class BluetoothApp(App):
     ANALOG_UPDATE_INTERVAL = 0.25
+    HEARTBEAT_INTERVAL = 5.0
+    ANALOG_PINS = ("A0", "A1", "A2", "A3")
 
     hc05_mac = StringProperty("98:D3:31:F4:XX:XX")
     on_delay = StringProperty("1000")
@@ -737,8 +783,13 @@ class BluetoothApp(App):
 
     a0_val = StringProperty("")
     a1_val = StringProperty("")
+    a2_val = StringProperty("")
+    a3_val = StringProperty("")
+
     a0_unit = StringProperty("")
     a1_unit = StringProperty("")
+    a2_unit = StringProperty("")
+    a3_unit = StringProperty("")
 
     s1_name = StringProperty("S1")
     s2_name = StringProperty("S2")
@@ -784,11 +835,14 @@ class BluetoothApp(App):
         self.is_connecting = False
         self._send_force_reset_on_ack = False
         self._tx_lock = threading.Lock()
+        self._io_lock = threading.Lock()
+        self._conn_id = 0
         self._syncing_popup = False
+        self._is_paused = False
 
-        self._latest_analog_rx = {"A0": None, "A1": None}
-        self._analog_last_ui_time = {"A0": 0.0, "A1": 0.0}
-        self._analog_flush_events = {"A0": None, "A1": None}
+        self._latest_analog_rx = {p: None for p in self.ANALOG_PINS}
+        self._analog_last_ui_time = {p: 0.0 for p in self.ANALOG_PINS}
+        self._analog_flush_events = {p: None for p in self.ANALOG_PINS}
 
         self.load_settings()
         self.root = Builder.load_string(KV)
@@ -797,32 +851,106 @@ class BluetoothApp(App):
         self._apply_units_to_cards()
         return self.root
 
+    # ==========================================
+    # ANDROID SCREEN-LOCK AUTO-KILL (STAYS IN RECENTS)
+    # ==========================================
+    def _is_screen_locked_or_off(self):
+        if not is_real_android:
+            return False
+        try:
+            activity = PythonActivity.mActivity
+            if activity is None:
+                return False
+            pm = activity.getSystemService(Context.POWER_SERVICE)
+            if pm is not None:
+                try:
+                    if not pm.isInteractive():
+                        return True
+                except Exception:
+                    try:
+                        if not pm.isScreenOn():
+                            return True
+                    except Exception:
+                        pass
+            km = activity.getSystemService(Context.KEYGUARD_SERVICE)
+            if km is not None:
+                try:
+                    if km.isKeyguardLocked():
+                        return True
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        return False
+
+    def _kill_process_keep_in_recents(self):
+        """Cleanly close BT and kill process without removing from Recents so reopening relaunches fresh."""
+        try:
+            self.save_settings_to_file()
+        except Exception:
+            pass
+        try:
+            self._close_bt_resources()
+        except Exception:
+            pass
+        if is_real_android:
+            try:
+                AndroidProcess.killProcess(AndroidProcess.myPid())
+            except Exception:
+                pass
+        os._exit(0)
+
+    def _delayed_lock_check(self):
+        """Recheck shortly after on_pause in case screen-off/keyguard flips right after pause."""
+        for delay in (0.35, 0.85):
+            time.sleep(delay)
+            if not self._is_paused:
+                return
+            if self._is_screen_locked_or_off():
+                self._kill_process_keep_in_recents()
+                return
+
+    def on_pause(self):
+        self._is_paused = True
+        self.save_settings_to_file()
+        if is_real_android:
+            if self._is_screen_locked_or_off():
+                self._kill_process_keep_in_recents()
+                return False
+            threading.Thread(target=self._delayed_lock_check, daemon=True).start()
+        return True
+
+    def on_resume(self):
+        self._is_paused = False
+
+    # ==========================================
+    # SENSOR UNITS (A0 - A3)
+    # ==========================================
     def _apply_units_to_cards(self):
         if not self.root:
             return
-        if "card_a0" in self.root.ids:
-            self.root.ids.card_a0.unit_text = self.a0_unit
-        if "card_a1" in self.root.ids:
-            self.root.ids.card_a1.unit_text = self.a1_unit
+        for idx in range(4):
+            card_id = f"card_a{idx}"
+            if card_id in self.root.ids:
+                self.root.ids[card_id].unit_text = getattr(self, f"a{idx}_unit")
 
     def on_unit_input_change(self, pin, text):
         if self._syncing_popup:
             return
         clean = str(text).strip()
-        if pin == "A0":
-            self.a0_unit = clean
-        elif pin == "A1":
-            self.a1_unit = clean
+        key = f"{pin.lower()}_unit"
+        if hasattr(self, key):
+            setattr(self, key, clean)
         self._apply_units_to_cards()
 
     def _sync_units_from_popup(self):
         if not hasattr(self, "settings_popup") or not self.settings_popup:
             return
         ids = self.settings_popup.ids
-        if "a0_unit_input" in ids:
-            self.a0_unit = ids.a0_unit_input.text.strip()
-        if "a1_unit_input" in ids:
-            self.a1_unit = ids.a1_unit_input.text.strip()
+        for idx in range(4):
+            inp_id = f"a{idx}_unit_input"
+            if inp_id in ids:
+                setattr(self, f"a{idx}_unit", ids[inp_id].text.strip())
         self._apply_units_to_cards()
 
     def on_start(self):
@@ -846,6 +974,32 @@ class BluetoothApp(App):
         else:
             Clock.schedule_once(lambda dt: threading.Thread(target=self.connect_bluetooth, daemon=True).start(), 1)
 
+    def _close_bt_resources(self):
+        with self._io_lock:
+            for stream in (self.bt_in, self.bt_out, self.bt_socket):
+                if stream:
+                    try:
+                        stream.close()
+                    except Exception:
+                        pass
+            self.bt_in = None
+            self.bt_out = None
+            self.bt_socket = None
+
+    def _handle_connection_lost(self, conn_id, reason="Connection lost"):
+        """Safely mark Bluetooth disconnected if this matches the active connection."""
+        with self._tx_lock:
+            if conn_id != self._conn_id or not self.is_connected:
+                return
+            self.is_connected = False
+            self.waiting_ack = False
+            self.latest_held_packet = None
+            self._send_force_reset_on_ack = False
+
+        self._close_bt_resources()
+        self.update_status("Disconnected", [0.82, 0.18, 0.18, 1])
+        self.log(f"BT Disconnected ({reason})")
+
     def reconnect_bluetooth(self):
         if self.is_connected:
             self.log("Already connected. Ignoring reconnect request.")
@@ -858,21 +1012,14 @@ class BluetoothApp(App):
         self.log("Manual reconnect requested...")
         self.update_status("Reconnecting...", [0.85, 0.53, 0.1, 1])
 
-        if self.bt_socket:
-            try:
-                self.bt_socket.close()
-            except Exception:
-                pass
-            self.bt_socket = None
-            self.bt_out = None
-            self.bt_in = None
-
         with self._tx_lock:
+            self._conn_id += 1
             self.is_connected = False
             self.waiting_ack = False
             self.latest_held_packet = None
             self._send_force_reset_on_ack = False
 
+        self._close_bt_resources()
         threading.Thread(target=self.connect_bluetooth, daemon=True).start()
 
     def load_settings(self):
@@ -886,10 +1033,10 @@ class BluetoothApp(App):
                         self.on_delay = data["on_delay"]
                     if "off_delay" in data:
                         self.off_delay = data["off_delay"]
-                    if "a0_unit" in data:
-                        self.a0_unit = str(data["a0_unit"]).strip()
-                    if "a1_unit" in data:
-                        self.a1_unit = str(data["a1_unit"]).strip()
+                    for idx in range(4):
+                        u_key = f"a{idx}_unit"
+                        if u_key in data:
+                            setattr(self, u_key, str(data[u_key]).strip())
                     for i in range(1, 16):
                         n_key = f"s{i}_name"
                         if n_key in data:
@@ -906,9 +1053,10 @@ class BluetoothApp(App):
             "mac": self.hc05_mac.strip(),
             "on_delay": self.on_delay,
             "off_delay": self.off_delay,
-            "a0_unit": self.a0_unit.strip(),
-            "a1_unit": self.a1_unit.strip(),
         }
+        for idx in range(4):
+            u_key = f"a{idx}_unit"
+            data[u_key] = getattr(self, u_key).strip()
         for i in range(1, 16):
             data[f"s{i}_name"] = getattr(self, f"s{i}_name")
             data[f"s{i}_state"] = int(getattr(self, f"s{i}_state"))
@@ -922,10 +1070,10 @@ class BluetoothApp(App):
     def open_settings(self):
         self._syncing_popup = True
         ids = self.settings_popup.ids
-        if "a0_unit_input" in ids:
-            ids.a0_unit_input.text = self.a0_unit
-        if "a1_unit_input" in ids:
-            ids.a1_unit_input.text = self.a1_unit
+        for idx in range(4):
+            inp_id = f"a{idx}_unit_input"
+            if inp_id in ids:
+                ids[inp_id].text = getattr(self, f"a{idx}_unit")
         self._syncing_popup = False
         self.settings_popup.open()
 
@@ -947,7 +1095,6 @@ class BluetoothApp(App):
             self._send_force_reset_on_ack = True
         self.log("Force Update (1) -> sending now; will send 0 right after OK/DONE")
         self.send_full_state()
-        # Button state returns to 0 immediately; force=0 packet waits for OK/DONE
         self.force_state = 0
         try:
             self.settings_popup.dismiss()
@@ -989,20 +1136,19 @@ class BluetoothApp(App):
         self.root.ids.status_lbl.bg_color = bg_color
 
     def _commit_analog_ui(self, pin):
-        """Render the latest stored RX value for A0/A1 onto the card."""
+        """Render the latest stored RX value for A0..A3 onto the card."""
         self._analog_flush_events[pin] = None
         val = self._latest_analog_rx.get(pin)
         if val is None:
             return
         self._analog_last_ui_time[pin] = time.monotonic()
-        if pin == "A0":
-            self.a0_val = val
-        elif pin == "A1":
-            self.a1_val = val
+        prop = f"{pin.lower()}_val"
+        if hasattr(self, prop):
+            setattr(self, prop, val)
 
     @mainthread
     def _queue_analog_rx(self, pin, val):
-        """Store latest RX reading and update A0/A1 card at most once every 0.25s."""
+        """Store latest RX reading and update A0..A3 card at most once every 0.25s."""
         self._latest_analog_rx[pin] = val
         now = time.monotonic()
         elapsed = now - self._analog_last_ui_time[pin]
@@ -1017,7 +1163,7 @@ class BluetoothApp(App):
             )
 
     def _parse_analog_packet(self, line):
-        """Parse `<A0,val>` or `<A1,val>` (also accepts `A0,val` / `A1,val`) and queue 0.25s UI update."""
+        """Parse `<A0,val>`..`<A3,val>` (also accepts `A0,val`..`A3,val`) and queue 0.25s UI update."""
         s = str(line).strip()
         if s.startswith("<") and s.endswith(">"):
             s = s[1:-1].strip()
@@ -1026,7 +1172,7 @@ class BluetoothApp(App):
         parts = s.split(",", 1)
         pin = parts[0].strip().upper()
         val = parts[1].strip()
-        if pin in ("A0", "A1") and val != "":
+        if pin in self.ANALOG_PINS and val != "":
             self._queue_analog_rx(pin, val)
             return True
         return False
@@ -1036,37 +1182,74 @@ class BluetoothApp(App):
         self.log(f"Connecting to {mac}...")
         self.update_status("Connecting...", [0.85, 0.53, 0.1, 1])
 
+        with self._tx_lock:
+            self._conn_id += 1
+            active_conn_id = self._conn_id
+
         try:
             if is_real_android:
                 adapter = BluetoothAdapter.getDefaultAdapter()
                 device = adapter.getRemoteDevice(mac)
                 spp_uuid = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
-                self.bt_socket = device.createRfcommSocketToServiceRecord(spp_uuid)
+                sock = device.createRfcommSocketToServiceRecord(spp_uuid)
                 adapter.cancelDiscovery()
-                self.bt_socket.connect()
-                self.bt_out = self.bt_socket.getOutputStream()
-                self.bt_in = BufferedReader(InputStreamReader(self.bt_socket.getInputStream()))
+                sock.connect()
+                with self._io_lock:
+                    self.bt_socket = sock
+                    self.bt_out = sock.getOutputStream()
+                    self.bt_in = BufferedReader(InputStreamReader(sock.getInputStream()))
                 self.is_connected = True
             else:
                 if hasattr(socket, 'AF_BLUETOOTH'):
-                    self.bt_socket = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
-                    self.bt_socket.connect((mac, 1))
+                    sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
+                    sock.connect((mac, 1))
+                    with self._io_lock:
+                        self.bt_socket = sock
                     self.is_connected = True
                 else:
                     self.log("AF_BLUETOOTH missing. Simulated Mode.")
 
             if self.is_connected:
-                threading.Thread(target=self.listen_for_ack, daemon=True).start()
+                threading.Thread(target=self.listen_for_ack, args=(active_conn_id,), daemon=True).start()
+                threading.Thread(target=self.connection_heartbeat_loop, args=(active_conn_id,), daemon=True).start()
                 self.update_status("Connected via Bluetooth!", [0.0, 0.78, 0.32, 1])
                 self.log("HC-05 Connected Successfully!")
 
         except Exception as e:
             self.is_connected = False
+            self._close_bt_resources()
             self.update_status("Disconnected", [0.82, 0.18, 0.18, 1])
             self.log(f"Failed: {str(e)}")
 
         finally:
             self.is_connecting = False
+
+    def connection_heartbeat_loop(self, conn_id):
+        """Every 5 seconds send a single null byte (0x00) to detect dropped Bluetooth links."""
+        while self.is_connected and conn_id == self._conn_id:
+            for _ in range(int(self.HEARTBEAT_INTERVAL / 0.5)):
+                if not self.is_connected or conn_id != self._conn_id:
+                    return
+                time.sleep(0.5)
+
+            if not self.is_connected or conn_id != self._conn_id:
+                return
+
+            try:
+                with self._io_lock:
+                    if not self.bt_socket:
+                        raise IOError("Socket closed")
+                    if is_real_android:
+                        if not self.bt_socket.isConnected() or not self.bt_out:
+                            raise IOError("Socket not connected")
+                        # Single raw null byte (0x00) outside <...>\n framing
+                        self.bt_out.write(0)
+                        self.bt_out.flush()
+                    else:
+                        self.bt_socket.send(b'\x00')
+            except Exception as e:
+                self._handle_connection_lost(conn_id, f"Heartbeat failed: {e}")
+                return
 
     def _on_reply_received(self, recv_data):
         """Release reply lock on OK/DONE, then send held packet or force=0 reset packet."""
@@ -1095,25 +1278,39 @@ class BluetoothApp(App):
             self.log(f"Reply received -> Sending force=0 packet: {reset_pkt}")
             self._transmit_packet(reset_pkt)
 
-    def listen_for_ack(self):
-        while self.is_connected and self.bt_socket:
+    def listen_for_ack(self, conn_id):
+        while self.is_connected and conn_id == self._conn_id and self.bt_socket:
             try:
                 if is_real_android:
-                    if self.bt_in.ready():
-                        recv_data = self.bt_in.readLine()
-                        if recv_data:
-                            clean = recv_data.strip()
+                    bt_in = self.bt_in
+                    if bt_in is None:
+                        break
+                    if bt_in.ready():
+                        recv_data = bt_in.readLine()
+                        if recv_data is None:
+                            self._handle_connection_lost(conn_id, "Stream EOF")
+                            return
+                        clean = recv_data.strip()
+                        if clean:
                             self.log(f"RCV: {clean}")
                             self._on_reply_received(clean)
                     else:
                         time.sleep(0.05)
                 else:
-                    recv_data = self.bt_socket.recv(1024).decode("utf-8").strip()
+                    raw = self.bt_socket.recv(1024)
+                    if not raw:
+                        self._handle_connection_lost(conn_id, "Socket closed")
+                        return
+                    recv_data = raw.decode("utf-8", errors="ignore").strip()
                     if recv_data:
-                        self.log(f"RCV: {recv_data}")
-                        self._on_reply_received(recv_data)
-            except Exception:
-                break
+                        for line in recv_data.splitlines():
+                            clean = line.strip()
+                            if clean:
+                                self.log(f"RCV: {clean}")
+                                self._on_reply_received(clean)
+            except Exception as e:
+                self._handle_connection_lost(conn_id, f"Read error: {e}")
+                return
 
     def build_state_message(self, force_val=None):
         on_d = str(self.on_delay).strip() or "1000"
@@ -1131,24 +1328,25 @@ class BluetoothApp(App):
 
     def _transmit_packet(self, packet):
         """Transmit `<...>\n` and set `waiting_ack = True` until `OK` or `DONE` arrives."""
+        conn_id = self._conn_id
         if self.is_connected and self.bt_socket:
             try:
                 msg = packet + "\n"
-                if is_real_android:
-                    java_msg = JavaString(msg).getBytes()
-                    self.bt_out.write(java_msg)
-                    self.bt_out.flush()
-                else:
-                    self.bt_socket.send(msg.encode("utf-8"))
+                with self._io_lock:
+                    if not self.bt_socket:
+                        raise IOError("Socket closed")
+                    if is_real_android:
+                        java_msg = JavaString(msg).getBytes()
+                        self.bt_out.write(java_msg)
+                        self.bt_out.flush()
+                    else:
+                        self.bt_socket.send(msg.encode("utf-8"))
 
                 with self._tx_lock:
                     self.waiting_ack = True
                 self.log(f"SENT: {packet} (waiting OK/DONE)")
-            except Exception:
-                with self._tx_lock:
-                    self.waiting_ack = False
-                self.update_status("Disconnected", [0.82, 0.18, 0.18, 1])
-                self.is_connected = False
+            except Exception as e:
+                self._handle_connection_lost(conn_id, f"Write failed: {e}")
         else:
             self.log(f"Simulated SENT: {packet}")
 
@@ -1178,19 +1376,12 @@ class BluetoothApp(App):
         if self.root and "log_container" in self.root.ids:
             self.root.ids.log_container.clear_widgets()
         with self._tx_lock:
+            self._conn_id += 1
             self.latest_held_packet = None
             self.waiting_ack = False
             self._send_force_reset_on_ack = False
             self.is_connected = False
-        for stream in (self.bt_in, self.bt_out, self.bt_socket):
-            if stream:
-                try:
-                    stream.close()
-                except Exception:
-                    pass
-        self.bt_in = None
-        self.bt_out = None
-        self.bt_socket = None
+        self._close_bt_resources()
 
 
 if __name__ == "__main__":
