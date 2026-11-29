@@ -321,7 +321,7 @@ KV = '''
         hint_text: '98:D3:31:F4:XX:XX'
         height: '30dp'
         font_size: '13sp'
-        on_text: app.set_mac_address(root.mac_id, self.text)
+        on_text: app.on_setting_text_change(f'mac{root.mac_id}', self.text)
 
 # ===== SWITCH -> MAC ASSIGNMENT ROW INSIDE ADVANCED SETTINGS =====
 <SwitchMacRow>:
@@ -532,7 +532,7 @@ KV = '''
             bar_width: '5dp'
             do_scroll_x: False
             Label:
-                text: 'TX Format:\\n    <on_delay,off_delay,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15,force>\\\\n\\nExample:\\n    <1000,1000,1,0,0,1,0,0,1,0,0,0,0,0,0,1,0,0>\\\\n\\nRX Format:\\n    <A0,val>\\\\n, <A1,val>\\\\n, <A2,val>\\\\n,\\n    <A3,val>\\\\n, <A4,val>\\\\n, <A5,val>\\\\n\\nMulti-MAC Rules (MAC 1 - MAC 3):\\n    - Only MACs switched ON will connect\\n    - Each switch (S1-S15) routes to its assigned MAC in Advanced Settings\\n    - Force Update sends force=1 then force=0 (after OK/DONE) to all active MACs\\n    - Per-MAC ACK hold: packets hold until OK/DONE arrives on that MAC\\n    - Every 5s a null byte (0x00) checks each active BT link'
+                text: 'TX Format:\\n    <on_delay,off_delay,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15,force>\\\\n\\nExample:\\n    <1000,1000,1,0,0,1,0,0,1,0,0,0,0,0,0,1,0,0>\\\\n\\nRX Format:\\n    <A0,val>\\\\n, <A1,val>\\\\n, <A2,val>\\\\n,\\n    <A3,val>\\\\n, <A4,val>\\\\n, <A5,val>\\\\n\\nMulti-MAC Rules (MAC 1 - MAC 3):\\n    - Only MACs switched ON will connect\\n    - Each switch (S1-S15) routes to its assigned MAC in Advanced Settings\\n    - Force Update sends force=1 then force=0 (after OK/DONE) to all active MACs\\n    - Per-MAC ACK hold: packets hold until OK/DONE arrives on that MAC\\n    - Every 5s a null byte (0x00) checks each active BT link\\n    - On BT disconnect, related A0-A5 RX values reset to grey 0.0\\n    - All settings (MACs, names, units, delays, switches) auto-save to JSON'
                 color: [0.8, 0.84, 0.96, 1]
                 font_size: '12sp'
                 halign: 'left'
@@ -661,7 +661,7 @@ KV = '''
                         selectable: False
                     CustomTextInput:
                         text: app.on_delay
-                        on_text: app.on_delay = self.text
+                        on_text: app.on_setting_text_change('on_delay', self.text)
 
                     Label:
                         text: 'OFF Delay (ms)'
@@ -672,9 +672,9 @@ KV = '''
                         selectable: False
                     CustomTextInput:
                         text: app.off_delay
-                        on_text: app.off_delay = self.text
+                        on_text: app.on_setting_text_change('off_delay', self.text)
 
-                # --- A0 - A5 Names & Units ---
+                # --- A0 - A5 Names & Units (Auto-Saved to JSON) ---
                 Label:
                     text: 'A0 - A5 Sensor Names & Units'
                     color: [1.0, 0.92, 0.15, 1]
@@ -705,11 +705,13 @@ KV = '''
                     CustomTextInput:
                         id: a0_name_input
                         hint_text: 'Name (A0)'
-                        on_text: app.on_analog_meta_change('A0', 'name', self.text)
+                        text: app.a0_name
+                        on_text: app.on_setting_text_change('a0_name', self.text)
                     CustomTextInput:
                         id: a0_unit_input
                         hint_text: 'Unit (V, C)'
-                        on_text: app.on_analog_meta_change('A0', 'unit', self.text)
+                        text: app.a0_unit
+                        on_text: app.on_setting_text_change('a0_unit', self.text)
 
                     Label:
                         text: 'A1'
@@ -721,11 +723,13 @@ KV = '''
                     CustomTextInput:
                         id: a1_name_input
                         hint_text: 'Name (A1)'
-                        on_text: app.on_analog_meta_change('A1', 'name', self.text)
+                        text: app.a1_name
+                        on_text: app.on_setting_text_change('a1_name', self.text)
                     CustomTextInput:
                         id: a1_unit_input
                         hint_text: 'Unit (V, C)'
-                        on_text: app.on_analog_meta_change('A1', 'unit', self.text)
+                        text: app.a1_unit
+                        on_text: app.on_setting_text_change('a1_unit', self.text)
 
                     Label:
                         text: 'A2'
@@ -737,11 +741,13 @@ KV = '''
                     CustomTextInput:
                         id: a2_name_input
                         hint_text: 'Name (A2)'
-                        on_text: app.on_analog_meta_change('A2', 'name', self.text)
+                        text: app.a2_name
+                        on_text: app.on_setting_text_change('a2_name', self.text)
                     CustomTextInput:
                         id: a2_unit_input
                         hint_text: 'Unit (V, C)'
-                        on_text: app.on_analog_meta_change('A2', 'unit', self.text)
+                        text: app.a2_unit
+                        on_text: app.on_setting_text_change('a2_unit', self.text)
 
                     Label:
                         text: 'A3'
@@ -753,11 +759,13 @@ KV = '''
                     CustomTextInput:
                         id: a3_name_input
                         hint_text: 'Name (A3)'
-                        on_text: app.on_analog_meta_change('A3', 'name', self.text)
+                        text: app.a3_name
+                        on_text: app.on_setting_text_change('a3_name', self.text)
                     CustomTextInput:
                         id: a3_unit_input
                         hint_text: 'Unit (V, C)'
-                        on_text: app.on_analog_meta_change('A3', 'unit', self.text)
+                        text: app.a3_unit
+                        on_text: app.on_setting_text_change('a3_unit', self.text)
 
                     Label:
                         text: 'A4'
@@ -769,11 +777,13 @@ KV = '''
                     CustomTextInput:
                         id: a4_name_input
                         hint_text: 'Name (A4)'
-                        on_text: app.on_analog_meta_change('A4', 'name', self.text)
+                        text: app.a4_name
+                        on_text: app.on_setting_text_change('a4_name', self.text)
                     CustomTextInput:
                         id: a4_unit_input
                         hint_text: 'Unit (V, C)'
-                        on_text: app.on_analog_meta_change('A4', 'unit', self.text)
+                        text: app.a4_unit
+                        on_text: app.on_setting_text_change('a4_unit', self.text)
 
                     Label:
                         text: 'A5'
@@ -785,11 +795,13 @@ KV = '''
                     CustomTextInput:
                         id: a5_name_input
                         hint_text: 'Name (A5)'
-                        on_text: app.on_analog_meta_change('A5', 'name', self.text)
+                        text: app.a5_name
+                        on_text: app.on_setting_text_change('a5_name', self.text)
                     CustomTextInput:
                         id: a5_unit_input
                         hint_text: 'Unit (V, C)'
-                        on_text: app.on_analog_meta_change('A5', 'unit', self.text)
+                        text: app.a5_unit
+                        on_text: app.on_setting_text_change('a5_unit', self.text)
 
                 # --- Switch Names (S1 - S15) ---
                 Label:
@@ -815,65 +827,65 @@ KV = '''
                     CustomTextInput:
                         hint_text: 'S1'
                         text: app.s1_name
-                        on_text: app.s1_name = self.text
+                        on_text: app.on_setting_text_change('s1_name', self.text)
                     CustomTextInput:
                         hint_text: 'S2'
                         text: app.s2_name
-                        on_text: app.s2_name = self.text
+                        on_text: app.on_setting_text_change('s2_name', self.text)
                     CustomTextInput:
                         hint_text: 'S3'
                         text: app.s3_name
-                        on_text: app.s3_name = self.text
+                        on_text: app.on_setting_text_change('s3_name', self.text)
                     CustomTextInput:
                         hint_text: 'S4'
                         text: app.s4_name
-                        on_text: app.s4_name = self.text
+                        on_text: app.on_setting_text_change('s4_name', self.text)
                     CustomTextInput:
                         hint_text: 'S5'
                         text: app.s5_name
-                        on_text: app.s5_name = self.text
+                        on_text: app.on_setting_text_change('s5_name', self.text)
                     CustomTextInput:
                         hint_text: 'S6'
                         text: app.s6_name
-                        on_text: app.s6_name = self.text
+                        on_text: app.on_setting_text_change('s6_name', self.text)
                     CustomTextInput:
                         hint_text: 'S7'
                         text: app.s7_name
-                        on_text: app.s7_name = self.text
+                        on_text: app.on_setting_text_change('s7_name', self.text)
                     CustomTextInput:
                         hint_text: 'S8'
                         text: app.s8_name
-                        on_text: app.s8_name = self.text
+                        on_text: app.on_setting_text_change('s8_name', self.text)
                     CustomTextInput:
                         hint_text: 'S9'
                         text: app.s9_name
-                        on_text: app.s9_name = self.text
+                        on_text: app.on_setting_text_change('s9_name', self.text)
                     CustomTextInput:
                         hint_text: 'S10'
                         text: app.s10_name
-                        on_text: app.s10_name = self.text
+                        on_text: app.on_setting_text_change('s10_name', self.text)
                     CustomTextInput:
                         hint_text: 'S11'
                         text: app.s11_name
-                        on_text: app.s11_name = self.text
+                        on_text: app.on_setting_text_change('s11_name', self.text)
                     CustomTextInput:
                         hint_text: 'S12'
                         text: app.s12_name
-                        on_text: app.s12_name = self.text
+                        on_text: app.on_setting_text_change('s12_name', self.text)
                     CustomTextInput:
                         hint_text: 'S13'
                         text: app.s13_name
-                        on_text: app.s13_name = self.text
+                        on_text: app.on_setting_text_change('s13_name', self.text)
                     CustomTextInput:
                         hint_text: 'S14'
                         text: app.s14_name
-                        on_text: app.s14_name = self.text
+                        on_text: app.on_setting_text_change('s14_name', self.text)
                     CustomTextInput:
                         hint_text: 'S15'
                         text: app.s15_name
-                        on_text: app.s15_name = self.text
+                        on_text: app.on_setting_text_change('s15_name', self.text)
 
-                # --- Advanced Settings Button Bar (between Switch Edit Boxes & View Data Format) ---
+                # --- Advanced Settings Button Bar ---
                 Button:
                     text: 'Advanced Settings (Switch -> MAC)'
                     background_color: [0.12, 0.27, 0.42, 1]
@@ -1006,44 +1018,44 @@ BoxLayout:
 
                 AnalogCard:
                     id: card_a0
-                    pin_title: app.a0_name if app.a0_name else 'A0'
+                    pin_title: app.a0_name.strip() if app.a0_name.strip() else 'A0'
                     val_text: app.a0_val if app.a0_val else '0.0'
-                    unit_text: app.a0_unit
+                    unit_text: app.a0_unit.strip()
                     is_live: bool(app.a0_val)
 
                 AnalogCard:
                     id: card_a1
-                    pin_title: app.a1_name if app.a1_name else 'A1'
+                    pin_title: app.a1_name.strip() if app.a1_name.strip() else 'A1'
                     val_text: app.a1_val if app.a1_val else '0.0'
-                    unit_text: app.a1_unit
+                    unit_text: app.a1_unit.strip()
                     is_live: bool(app.a1_val)
 
                 AnalogCard:
                     id: card_a2
-                    pin_title: app.a2_name if app.a2_name else 'A2'
+                    pin_title: app.a2_name.strip() if app.a2_name.strip() else 'A2'
                     val_text: app.a2_val if app.a2_val else '0.0'
-                    unit_text: app.a2_unit
+                    unit_text: app.a2_unit.strip()
                     is_live: bool(app.a2_val)
 
                 AnalogCard:
                     id: card_a3
-                    pin_title: app.a3_name if app.a3_name else 'A3'
+                    pin_title: app.a3_name.strip() if app.a3_name.strip() else 'A3'
                     val_text: app.a3_val if app.a3_val else '0.0'
-                    unit_text: app.a3_unit
+                    unit_text: app.a3_unit.strip()
                     is_live: bool(app.a3_val)
 
                 AnalogCard:
                     id: card_a4
-                    pin_title: app.a4_name if app.a4_name else 'A4'
+                    pin_title: app.a4_name.strip() if app.a4_name.strip() else 'A4'
                     val_text: app.a4_val if app.a4_val else '0.0'
-                    unit_text: app.a4_unit
+                    unit_text: app.a4_unit.strip()
                     is_live: bool(app.a4_val)
 
                 AnalogCard:
                     id: card_a5
-                    pin_title: app.a5_name if app.a5_name else 'A5'
+                    pin_title: app.a5_name.strip() if app.a5_name.strip() else 'A5'
                     val_text: app.a5_val if app.a5_val else '0.0'
-                    unit_text: app.a5_unit
+                    unit_text: app.a5_unit.strip()
                     is_live: bool(app.a5_val)
 
             # Main 3x4 Switch Grid (S1 - S12)
@@ -1288,21 +1300,188 @@ class BluetoothApp(App):
 
     def build(self):
         self.channels = {m_id: MACChannel(m_id) for m_id in self.MAC_IDS}
-        self._syncing_popup = False
         self._is_paused = False
+        self._file_lock = threading.Lock()
+        self._save_ev = None
+        self._settings_loaded = False
+        self._ui_ready = False
 
         self._latest_analog_rx = {p: None for p in self.ANALOG_PINS}
         self._analog_last_ui_time = {p: 0.0 for p in self.ANALOG_PINS}
         self._analog_flush_events = {p: None for p in self.ANALOG_PINS}
+        self._analog_pin_source = {p: None for p in self.ANALOG_PINS}
 
+        # 1. Resolve persistent Android path & load settings from JSON first
+        self.settings_path = self._get_settings_path()
         self.load_settings()
+
+        # 2. Build UI strictly from JSON-loaded properties (_ui_ready=False prevents init overwrites)
         self.root = Builder.load_string(KV)
         self.settings_popup = SettingsPopup()
         self.advanced_settings_popup = AdvancedSettingsPopup()
         self.data_format_popup = DataFormatPopup()
-        self._apply_analog_meta_to_cards()
+        self._ui_ready = True
+
         self._refresh_all_status_ui()
         return self.root
+
+    # ==========================================
+    # PERSISTENT JSON STORAGE (ATOMIC & SINGLE SOURCE OF TRUTH)
+    # ==========================================
+    def _get_settings_path(self):
+        """Store bt_settings.json in Android persistent user_data_dir (with legacy migration)."""
+        try:
+            base_dir = self.user_data_dir
+            if base_dir and not os.path.exists(base_dir):
+                os.makedirs(base_dir, exist_ok=True)
+            persistent_path = os.path.join(base_dir, "bt_settings.json")
+            legacy_path = os.path.abspath("bt_settings.json")
+
+            if not os.path.exists(persistent_path) and os.path.exists(legacy_path) and legacy_path != persistent_path:
+                try:
+                    with open(legacy_path, "r", encoding="utf-8") as src:
+                        legacy_data = json.load(src)
+                    if isinstance(legacy_data, dict):
+                        tmp_path = persistent_path + ".tmp"
+                        with open(tmp_path, "w", encoding="utf-8") as dst:
+                            json.dump(legacy_data, dst, indent=2)
+                            dst.flush()
+                            os.fsync(dst.fileno())
+                        os.replace(tmp_path, persistent_path)
+                except Exception:
+                    pass
+            return persistent_path
+        except Exception:
+            return "bt_settings.json"
+
+    def on_setting_text_change(self, prop_name, text):
+        """Update property and auto-save to JSON whenever user edits any Settings text box."""
+        if not self._ui_ready:
+            return
+        if hasattr(self, prop_name):
+            val = str(text)
+            if getattr(self, prop_name) != val:
+                setattr(self, prop_name, val)
+            self.schedule_save_settings()
+
+    def schedule_save_settings(self, delay=0.25):
+        """Debounced JSON write so rapid typing saves cleanly without lag."""
+        if not self._settings_loaded:
+            return
+        if self._save_ev is not None:
+            self._save_ev.cancel()
+        self._save_ev = Clock.schedule_once(lambda dt: self.save_settings_to_file(), delay)
+
+    def _collect_settings_dict(self):
+        data = {
+            "mac1": self.mac1.strip(),
+            "mac2": self.mac2.strip(),
+            "mac3": self.mac3.strip(),
+            "mac1_enabled": bool(self.mac1_enabled),
+            "mac2_enabled": bool(self.mac2_enabled),
+            "mac3_enabled": bool(self.mac3_enabled),
+            "on_delay": self.on_delay.strip() or "1000",
+            "off_delay": self.off_delay.strip() or "1000",
+        }
+        for idx in range(len(self.ANALOG_PINS)):
+            n_key = f"a{idx}_name"
+            u_key = f"a{idx}_unit"
+            n_val = getattr(self, n_key).strip()
+            data[n_key] = n_val if n_val else f"A{idx}"
+            data[u_key] = getattr(self, u_key).strip()
+        for i in range(1, 16):
+            s_name = getattr(self, f"s{i}_name").strip()
+            data[f"s{i}_name"] = s_name if s_name else f"S{i}"
+            data[f"s{i}_state"] = int(getattr(self, f"s{i}_state"))
+            m_val = int(getattr(self, f"s{i}_mac"))
+            data[f"s{i}_mac"] = m_val if m_val in self.MAC_IDS else 1
+        return data
+
+    def load_settings(self):
+        """Read bt_settings.json and apply all persisted settings to the app."""
+        prev_ready = self._ui_ready
+        self._ui_ready = False
+        loaded_from_file = False
+
+        with self._file_lock:
+            if os.path.exists(self.settings_path):
+                try:
+                    with open(self.settings_path, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+
+                    if isinstance(data, dict):
+                        if "mac1" in data:
+                            self.mac1 = str(data["mac1"]).strip()
+                        elif "mac" in data:
+                            self.mac1 = str(data["mac"]).strip()
+                        if "mac2" in data:
+                            self.mac2 = str(data["mac2"]).strip()
+                        if "mac3" in data:
+                            self.mac3 = str(data["mac3"]).strip()
+
+                        for m_id in self.MAC_IDS:
+                            en_key = f"mac{m_id}_enabled"
+                            if en_key in data:
+                                setattr(self, en_key, bool(data[en_key]))
+
+                        if "on_delay" in data:
+                            self.on_delay = str(data["on_delay"]).strip()
+                        if "off_delay" in data:
+                            self.off_delay = str(data["off_delay"]).strip()
+
+                        for idx in range(len(self.ANALOG_PINS)):
+                            n_key = f"a{idx}_name"
+                            if n_key in data and str(data[n_key]).strip():
+                                setattr(self, n_key, str(data[n_key]).strip())
+                            u_key = f"a{idx}_unit"
+                            if u_key in data:
+                                setattr(self, u_key, str(data[u_key]).strip())
+
+                        for i in range(1, 16):
+                            n_key = f"s{i}_name"
+                            if n_key in data and str(data[n_key]).strip():
+                                setattr(self, n_key, str(data[n_key]).strip())
+                            s_key = f"s{i}_state"
+                            if s_key in data:
+                                setattr(self, s_key, 1 if int(data[s_key]) else 0)
+                            m_key = f"s{i}_mac"
+                            if m_key in data:
+                                m_val = int(data[m_key])
+                                if m_val in self.MAC_IDS:
+                                    setattr(self, m_key, m_val)
+                        loaded_from_file = True
+                except Exception as e:
+                    print("Settings load error:", e)
+
+        self._settings_loaded = True
+        self._ui_ready = prev_ready
+
+        # Create initial JSON file on first run so app always has a valid JSON source
+        if not loaded_from_file and not os.path.exists(self.settings_path):
+            self.save_settings_to_file()
+
+    def save_settings_to_file(self):
+        """Atomically save all settings to bt_settings.json (never overwrites with partial/empty data)."""
+        if not self._settings_loaded:
+            return
+        if self._save_ev is not None:
+            self._save_ev.cancel()
+            self._save_ev = None
+
+        data = self._collect_settings_dict()
+        with self._file_lock:
+            try:
+                folder = os.path.dirname(self.settings_path)
+                if folder and not os.path.exists(folder):
+                    os.makedirs(folder, exist_ok=True)
+                tmp_path = self.settings_path + ".tmp"
+                with open(tmp_path, "w", encoding="utf-8") as f:
+                    json.dump(data, f, indent=2)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp_path, self.settings_path)
+            except Exception as e:
+                print("Settings save error:", e)
 
     # ==========================================
     # ANDROID SCREEN-LOCK AUTO-KILL (STAYS IN RECENTS)
@@ -1337,7 +1516,7 @@ class BluetoothApp(App):
         return False
 
     def _kill_process_keep_in_recents(self):
-        """Cleanly close all BT channels and kill process without removing from Recents."""
+        """Atomically flush JSON settings, close all BT channels, and kill process cleanly."""
         try:
             self.save_settings_to_file()
         except Exception:
@@ -1375,51 +1554,14 @@ class BluetoothApp(App):
 
     def on_resume(self):
         self._is_paused = False
-
-    # ==========================================
-    # SENSOR NAMES & UNITS (A0 - A5)
-    # ==========================================
-    def _apply_analog_meta_to_cards(self):
-        if not self.root:
-            return
-        for idx in range(len(self.ANALOG_PINS)):
-            card_id = f"card_a{idx}"
-            if card_id in self.root.ids:
-                name_val = getattr(self, f"a{idx}_name").strip()
-                self.root.ids[card_id].pin_title = name_val if name_val else f"A{idx}"
-                self.root.ids[card_id].unit_text = getattr(self, f"a{idx}_unit")
-
-    def on_analog_meta_change(self, pin, field, text):
-        if self._syncing_popup:
-            return
-        clean = str(text).strip()
-        key = f"{pin.lower()}_{field}"
-        if hasattr(self, key):
-            setattr(self, key, clean)
-        self._apply_analog_meta_to_cards()
-
-    def _sync_analog_meta_from_popup(self):
-        if not hasattr(self, "settings_popup") or not self.settings_popup:
-            return
-        ids = self.settings_popup.ids
-        for idx in range(len(self.ANALOG_PINS)):
-            n_id = f"a{idx}_name_input"
-            u_id = f"a{idx}_unit_input"
-            if n_id in ids:
-                txt = ids[n_id].text.strip()
-                setattr(self, f"a{idx}_name", txt if txt else f"A{idx}")
-            if u_id in ids:
-                setattr(self, f"a{idx}_unit", ids[u_id].text.strip())
-        self._apply_analog_meta_to_cards()
+        # Re-apply from JSON on resume (e.g. Pop-up view / split-screen transitions)
+        self.load_settings()
 
     # ==========================================
     # MULTI-MAC HELPERS & STATUS UI
     # ==========================================
     def get_mac_address(self, mac_id):
         return getattr(self, f"mac{mac_id}").strip()
-
-    def set_mac_address(self, mac_id, text):
-        setattr(self, f"mac{mac_id}", str(text).strip())
 
     def is_mac_enabled(self, mac_id):
         return bool(getattr(self, f"mac{mac_id}_enabled"))
@@ -1491,6 +1633,7 @@ class BluetoothApp(App):
 
     def on_start(self):
         self.log("System Ready (3-MAC, A0-A5 Controller)...")
+        self.log(f"Settings JSON loaded: {os.path.basename(self.settings_path)}")
         enabled_list = [f"M{m}:{self.get_mac_address(m)}" for m in self.MAC_IDS if self.is_mac_enabled(m)]
         self.log("Active MACs: " + (", ".join(enabled_list) if enabled_list else "None"))
 
@@ -1535,6 +1678,7 @@ class BluetoothApp(App):
             ch.latest_held_packet = None
             ch.send_force_reset_on_ack = False
         self._close_bt_resources(mac_id)
+        self._reset_analog_values(mac_id)
         self._set_mac_status(mac_id, status_text)
 
     def _handle_connection_lost(self, mac_id, conn_id, reason="Connection lost"):
@@ -1550,6 +1694,7 @@ class BluetoothApp(App):
             ch.send_force_reset_on_ack = False
 
         self._close_bt_resources(mac_id)
+        self._reset_analog_values(mac_id)
         self._set_mac_status(mac_id, "Disconnected" if self.is_mac_enabled(mac_id) else "OFF")
         self.log(f"[M{mac_id}] Disconnected ({reason})")
 
@@ -1600,98 +1745,10 @@ class BluetoothApp(App):
             self.log("All active MACs are already connected or connecting.")
 
     # ==========================================
-    # PERSISTENCE (bt_settings.json)
-    # ==========================================
-    def load_settings(self):
-        if os.path.exists("bt_settings.json"):
-            try:
-                with open("bt_settings.json", "r") as f:
-                    data = json.load(f)
-
-                    if "mac1" in data:
-                        self.mac1 = str(data["mac1"]).strip()
-                    elif "mac" in data:
-                        self.mac1 = str(data["mac"]).strip()
-                    if "mac2" in data:
-                        self.mac2 = str(data["mac2"]).strip()
-                    if "mac3" in data:
-                        self.mac3 = str(data["mac3"]).strip()
-
-                    for m_id in self.MAC_IDS:
-                        en_key = f"mac{m_id}_enabled"
-                        if en_key in data:
-                            setattr(self, en_key, bool(data[en_key]))
-
-                    if "on_delay" in data:
-                        self.on_delay = str(data["on_delay"])
-                    if "off_delay" in data:
-                        self.off_delay = str(data["off_delay"])
-
-                    for idx in range(len(self.ANALOG_PINS)):
-                        n_key = f"a{idx}_name"
-                        if n_key in data and str(data[n_key]).strip():
-                            setattr(self, n_key, str(data[n_key]).strip())
-                        u_key = f"a{idx}_unit"
-                        if u_key in data:
-                            setattr(self, u_key, str(data[u_key]).strip())
-
-                    for i in range(1, 16):
-                        n_key = f"s{i}_name"
-                        if n_key in data:
-                            setattr(self, n_key, str(data[n_key]))
-                        s_key = f"s{i}_state"
-                        if s_key in data:
-                            setattr(self, s_key, 1 if int(data[s_key]) else 0)
-                        m_key = f"s{i}_mac"
-                        if m_key in data:
-                            m_val = int(data[m_key])
-                            if m_val in self.MAC_IDS:
-                                setattr(self, m_key, m_val)
-            except Exception:
-                pass
-
-    def save_settings_to_file(self):
-        self._sync_analog_meta_from_popup()
-        data = {
-            "mac1": self.mac1.strip(),
-            "mac2": self.mac2.strip(),
-            "mac3": self.mac3.strip(),
-            "mac1_enabled": bool(self.mac1_enabled),
-            "mac2_enabled": bool(self.mac2_enabled),
-            "mac3_enabled": bool(self.mac3_enabled),
-            "on_delay": self.on_delay,
-            "off_delay": self.off_delay,
-        }
-        for idx in range(len(self.ANALOG_PINS)):
-            n_key = f"a{idx}_name"
-            u_key = f"a{idx}_unit"
-            data[n_key] = getattr(self, n_key).strip() or f"A{idx}"
-            data[u_key] = getattr(self, u_key).strip()
-        for i in range(1, 16):
-            data[f"s{i}_name"] = getattr(self, f"s{i}_name")
-            data[f"s{i}_state"] = int(getattr(self, f"s{i}_state"))
-            data[f"s{i}_mac"] = int(getattr(self, f"s{i}_mac"))
-
-        try:
-            with open("bt_settings.json", "w") as f:
-                json.dump(data, f, indent=2)
-        except Exception:
-            pass
-
-    # ==========================================
     # POPUPS
     # ==========================================
     def open_settings(self):
-        self._syncing_popup = True
-        ids = self.settings_popup.ids
-        for idx in range(len(self.ANALOG_PINS)):
-            n_id = f"a{idx}_name_input"
-            u_id = f"a{idx}_unit_input"
-            if n_id in ids:
-                ids[n_id].text = getattr(self, f"a{idx}_name")
-            if u_id in ids:
-                ids[u_id].text = getattr(self, f"a{idx}_unit")
-        self._syncing_popup = False
+        self.load_settings()
         self._refresh_all_status_ui()
         self.settings_popup.open()
 
@@ -1711,6 +1768,7 @@ class BluetoothApp(App):
                 self.channels[m_id].send_force_reset_on_ack = False
         self.force_state = 0
         self.save_settings_to_file()
+        self.load_settings()
         self.sync_mac_connections()
         for m_id in self.MAC_IDS:
             if self.is_mac_enabled(m_id) and self.channels[m_id].is_connected:
@@ -1719,6 +1777,7 @@ class BluetoothApp(App):
 
     def force_update_and_close(self):
         self.save_settings_to_file()
+        self.load_settings()
         self.force_state = 1
         sent_any = False
         for m_id in self.MAC_IDS:
@@ -1775,12 +1834,32 @@ class BluetoothApp(App):
         self.root.ids.status_lbl.bg_color = bg_color
 
     # ==========================================
-    # ANALOG TELEMETRY (A0 - A5, 0.25s THROTTLE)
+    # ANALOG TELEMETRY (A0 - A5, 0.25s THROTTLE + DISCONNECT RESET)
     # ==========================================
+    @mainthread
+    def _reset_analog_values(self, mac_id=None):
+        """Reset A0-A5 RX values to grey 0.0 when their source MAC (or all MACs) disconnect."""
+        no_mac_connected = not any(ch.is_connected for ch in self.channels.values())
+        for pin in self.ANALOG_PINS:
+            if mac_id is None or no_mac_connected or self._analog_pin_source.get(pin) == mac_id:
+                ev = self._analog_flush_events.get(pin)
+                if ev is not None:
+                    ev.cancel()
+                    self._analog_flush_events[pin] = None
+                self._latest_analog_rx[pin] = None
+                self._analog_pin_source[pin] = None
+                self._analog_last_ui_time[pin] = 0.0
+                prop = f"{pin.lower()}_val"
+                if hasattr(self, prop):
+                    setattr(self, prop, "")
+
     def _commit_analog_ui(self, pin):
         self._analog_flush_events[pin] = None
         val = self._latest_analog_rx.get(pin)
         if val is None:
+            return
+        src_mac = self._analog_pin_source.get(pin)
+        if src_mac in self.channels and not self.channels[src_mac].is_connected:
             return
         self._analog_last_ui_time[pin] = time.monotonic()
         prop = f"{pin.lower()}_val"
@@ -1788,8 +1867,11 @@ class BluetoothApp(App):
             setattr(self, prop, val)
 
     @mainthread
-    def _queue_analog_rx(self, pin, val):
+    def _queue_analog_rx(self, pin, val, mac_id):
+        if mac_id in self.channels and not self.channels[mac_id].is_connected:
+            return
         self._latest_analog_rx[pin] = val
+        self._analog_pin_source[pin] = mac_id
         now = time.monotonic()
         elapsed = now - self._analog_last_ui_time[pin]
 
@@ -1802,7 +1884,7 @@ class BluetoothApp(App):
                 rem
             )
 
-    def _parse_analog_packet(self, line):
+    def _parse_analog_packet(self, mac_id, line):
         s = str(line).strip()
         if s.startswith("<") and s.endswith(">"):
             s = s[1:-1].strip()
@@ -1812,7 +1894,7 @@ class BluetoothApp(App):
         pin = parts[0].strip().upper()
         val = parts[1].strip()
         if pin in self.ANALOG_PINS and val != "":
-            self._queue_analog_rx(pin, val)
+            self._queue_analog_rx(pin, val, mac_id)
             return True
         return False
 
@@ -1887,6 +1969,7 @@ class BluetoothApp(App):
             ch.is_connected = False
             ch.connected_mac = ""
             self._close_bt_resources(mac_id)
+            self._reset_analog_values(mac_id)
             self._set_mac_status(mac_id, "Disconnected" if self.is_mac_enabled(mac_id) else "OFF")
             self.log(f"[M{mac_id}] Failed: {str(e)}")
 
@@ -1923,7 +2006,7 @@ class BluetoothApp(App):
 
     def _on_reply_received(self, mac_id, recv_data):
         """Parse A0..A5 telemetry and release per-MAC ACK lock on OK/DONE."""
-        self._parse_analog_packet(recv_data)
+        self._parse_analog_packet(mac_id, recv_data)
 
         upper = recv_data.upper()
         if "OK" not in upper and "DONE" not in upper:
@@ -2052,10 +2135,7 @@ class BluetoothApp(App):
 
     def on_stop(self):
         self.save_settings_to_file()
-        for pin, ev in list(self._analog_flush_events.items()):
-            if ev is not None:
-                ev.cancel()
-            self._analog_flush_events[pin] = None
+        self._reset_analog_values()
         if self.root and "log_container" in self.root.ids:
             self.root.ids.log_container.clear_widgets()
         for m_id in self.MAC_IDS:
