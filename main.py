@@ -70,6 +70,12 @@ SENSOR_COLOR_BELOW = (1.0, 0.88, 0.25, 1)     # Yellow (< min value)
 SENSOR_COLOR_NORMAL = (0.30, 0.96, 0.55, 1)   # Green (between min and max, or unset)
 SENSOR_COLOR_ABOVE = (1.0, 0.36, 0.36, 1)     # Red (> max value)
 
+# Sensor Display Auto-Fit Font Bounds
+SENSOR_VAL_FONT_MAX = dp(50)
+SENSOR_VAL_FONT_MIN = dp(14)
+SENSOR_UNIT_FONT_MAX = dp(24)
+SENSOR_UNIT_FONT_MIN = dp(10)
+
 # Uniform Dashboard Card Sizing, Profile Limit & Top/Bottom Scaling
 MAX_WIDGETS_PER_PROFILE = 20
 PER_CARD_STEP = 0.05
@@ -129,6 +135,7 @@ APP_GUIDE_TEXT = (
     "- Switch, Push Button, and Slider support CUSTOM1 through CUSTOM6 values.\n"
     "- Sensor Display is receive-only: set Min (< [color=ffe040]Yellow[/color]), Max (> [color=ff5c5c]Red[/color]), and Unit; values between Min and Max (or unset) show [color=4df58c]Green[/color].\n"
     "- In normal/waiting state or on Bluetooth disconnect/restart, Sensor Display shows grey [color=8c9eb8]0.0[/color].\n"
+    "- Long sensor readings auto-scale cleanly to fit inside the card with equal left/right margins.\n"
     "- Tap 'Edit UI' beside the profile selector to reorder, edit settings, or delete any widget.\n\n"
 
     "[b][color=66ddff]3. PROJECT PROFILES[/color][/b]\n"
@@ -1219,7 +1226,7 @@ class DashboardScreen(Screen):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.edit_mode = False
-        self.sensor_entries = {}  # pin -> list of dict(read_lbl, unit_lbl, rx_status, below, upper)
+        self.sensor_entries = {}  # pin -> list of dict(read_lbl, unit_lbl, rx_status, below, upper, fit_fn)
         self.header_bars = []
 
         root = BoxLayout(
@@ -1830,7 +1837,7 @@ class DashboardScreen(Screen):
         return card
 
     def _build_sensor_card(self, idx, w):
-        """Receive-only Sensor Display: 50dp centered value + 24dp bottom-aligned unit (auto right-shift)."""
+        """Receive-only Sensor Display: Auto-fit 50dp centered value + 24dp bottom-aligned unit."""
         app = App.get_running_app()
         pin = str(w.get("pin", "0")).strip()
         mac_slot = w.get("mac_slot", "MAC 1")
@@ -1853,7 +1860,7 @@ class DashboardScreen(Screen):
         val_text = str(saved_rx) if saved_rx is not None else "0.0"
         val_color = get_sensor_range_color(saved_rx, below_str, upper_str) if saved_rx is not None else SENSOR_COLOR_IDLE
 
-        # Centered value + unit area with equal top/bottom gap
+        # Centered value + unit area with equal left/right & top/bottom gap
         val_area = BoxLayout(orientation='horizontal', size_hint_y=1)
         val_area.add_widget(Widget(size_hint_x=1))
 
@@ -1868,50 +1875,78 @@ class DashboardScreen(Screen):
 
         read_lbl = Label(
             text=val_text,
-            font_size=dp(50),
+            font_size=SENSOR_VAL_FONT_MAX,
             bold=True,
             color=val_color,
             size_hint=(None, None)
         )
-
-        def _sync_val_size(inst, ts):
-            inst.size = ts
-            pair_box.height = max(ts[1], dp(50))
-
-        read_lbl.bind(texture_size=_sync_val_size)
-        read_lbl.texture_update()
-        _sync_val_size(read_lbl, read_lbl.texture_size)
         pair_box.add_widget(read_lbl)
 
         unit_lbl = None
+        unit_wrap = None
+        unit_base_spacer = None
         if unit:
-            # Bottom-edge aligned 24dp unit label (shifts right automatically as value grows)
+            # Bottom-edge aligned 24dp unit label (shifts right & auto-scales with value)
             unit_wrap = BoxLayout(orientation='vertical', size_hint=(None, 1))
             unit_wrap.add_widget(Widget(size_hint_y=1))
 
             unit_lbl = Label(
                 text=unit,
-                font_size=dp(24),
+                font_size=SENSOR_UNIT_FONT_MAX,
                 bold=True,
                 color=val_color,
                 size_hint=(None, None)
             )
-
-            def _sync_unit_size(inst, ts, wrap=unit_wrap):
-                inst.size = ts
-                wrap.width = ts[0]
-
-            unit_lbl.bind(texture_size=_sync_unit_size)
-            unit_lbl.texture_update()
-            _sync_unit_size(unit_lbl, unit_lbl.texture_size)
             unit_wrap.add_widget(unit_lbl)
-            # Match visual baseline of 24dp unit with 50dp digits (same bottom gap)
-            unit_wrap.add_widget(Widget(size_hint_y=None, height=dp(6)))
+            unit_base_spacer = Widget(size_hint_y=None, height=dp(6))
+            unit_wrap.add_widget(unit_base_spacer)
             pair_box.add_widget(unit_wrap)
+
+        def _fit_sensor_fonts(*args):
+            gap = dp(3) if unit_lbl is not None else 0
+            val_fs = SENSOR_VAL_FONT_MAX
+            unit_fs = SENSOR_UNIT_FONT_MAX
+
+            read_lbl.font_size = val_fs
+            read_lbl.texture_update()
+            if unit_lbl is not None:
+                unit_lbl.font_size = unit_fs
+                unit_lbl.texture_update()
+
+            avail_w = val_area.width - dp(6)
+            if avail_w > dp(24):
+                for _ in range(2):
+                    total_w = read_lbl.texture_size[0] + (
+                        gap + unit_lbl.texture_size[0] if unit_lbl is not None else 0
+                    )
+                    if total_w <= avail_w or total_w <= 0:
+                        break
+                    ratio = (avail_w / float(total_w)) * 0.96
+                    val_fs = max(SENSOR_VAL_FONT_MIN, val_fs * ratio)
+                    read_lbl.font_size = val_fs
+                    read_lbl.texture_update()
+                    if unit_lbl is not None:
+                        unit_fs = max(SENSOR_UNIT_FONT_MIN, min(SENSOR_UNIT_FONT_MAX, unit_fs * ratio))
+                        unit_lbl.font_size = unit_fs
+                        unit_lbl.texture_update()
+                        gap = dp(3) if val_fs >= dp(32) else dp(2)
+
+            pair_box.spacing = gap if unit_lbl is not None else 0
+            read_lbl.size = read_lbl.texture_size
+            pair_box.height = max(read_lbl.texture_size[1], val_fs)
+            if unit_lbl is not None and unit_wrap is not None:
+                unit_lbl.size = unit_lbl.texture_size
+                unit_wrap.width = unit_lbl.texture_size[0]
+                if unit_base_spacer is not None:
+                    unit_base_spacer.height = max(dp(1.5), dp(6) * (val_fs / SENSOR_VAL_FONT_MAX))
 
         val_area.add_widget(pair_box)
         val_area.add_widget(Widget(size_hint_x=1))
         card.add_widget(val_area)
+
+        val_area.bind(width=_fit_sensor_fonts)
+        _fit_sensor_fonts()
+        Clock.schedule_once(_fit_sensor_fonts, 0)
 
         self.sensor_entries.setdefault(pin, []).append({
             "read_lbl": read_lbl,
@@ -1919,6 +1954,7 @@ class DashboardScreen(Screen):
             "rx_status": rx_status,
             "below": below_str,
             "upper": upper_str,
+            "fit_fn": _fit_sensor_fonts,
         })
         return card
 
@@ -1999,7 +2035,7 @@ class DashboardScreen(Screen):
         return card
 
     def apply_sensor_value(self, pin, val, source_mac="MAC 1"):
-        """Update all visible Sensor Display cards bound to this pin with Yellow < Green > Red logic."""
+        """Update all visible Sensor Display cards bound to this pin with Yellow < Green > Red & auto-fit."""
         if pin in self.sensor_entries:
             for entry in self.sensor_entries[pin]:
                 read_lbl = entry["read_lbl"]
@@ -2015,9 +2051,12 @@ class DashboardScreen(Screen):
                 rx_status.text = f"RX {source_mac[-1]}"
                 rx_status.bold = True
                 rx_status.color = TEXT_CYAN
+                fit_fn = entry.get("fit_fn")
+                if fit_fn is not None:
+                    fit_fn()
 
     def reset_sensor_pin(self, pin):
-        """Reset visible Sensor Display cards for `pin` back to grey 0.0 (WAIT)."""
+        """Reset visible Sensor Display cards for `pin` back to grey 0.0 (WAIT) & restore 50dp."""
         if pin in self.sensor_entries:
             for entry in self.sensor_entries[pin]:
                 entry["read_lbl"].text = "0.0"
@@ -2028,6 +2067,9 @@ class DashboardScreen(Screen):
                 entry["rx_status"].text = "WAIT"
                 entry["rx_status"].bold = False
                 entry["rx_status"].color = TEXT_MUTED
+                fit_fn = entry.get("fit_fn")
+                if fit_fn is not None:
+                    fit_fn()
 
     def update_mini_log(self, ts, tag, msg):
         if tag == "ERR":
