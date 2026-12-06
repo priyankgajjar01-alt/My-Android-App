@@ -86,8 +86,9 @@ ROW_GAP = dp(6)
 TOP_SAFE_SPACE = dp(8)
 BOTTOM_SAFE_SPACE = dp(8)
 
-# Multi-MAC Slot Constants (3 Controllers)
+# Multi-MAC Slot Constants (3 Controllers + ALL Target)
 MAC_SLOTS = ("MAC 1", "MAC 2", "MAC 3")
+TARGET_MAC_OPTIONS = ("MAC 1", "MAC 2", "MAC 3", "ALL")
 
 # Packet Send Modes
 MODE_SINGLE_8BOX = "8-Box (Single Widget)"
@@ -120,13 +121,13 @@ APP_GUIDE_TEXT = (
     "- Enter MAC 1, MAC 2, and MAC 3 manually, toggle each MAC ON/OFF, and enable 'Auto-Connect'.\n"
     "- Only MACs switched ON are checked every 5 seconds using a silent null-byte (0x00) write probe so HC-05 power-off is detected without sending text commands to the controller and without pressing a button.\n"
     "- When HC-05 power is OFF, status updates to 'Disconnected' within 5 seconds and auto-reconnects once power is ON.\n"
-    "- Before sending any widget/manual packet, the app checks the target MAC connection and connects first if disconnected.\n\n"
+    "- Locking the phone screen cleanly closes Bluetooth sockets and stops the app process (stays in Recents).\n\n"
 
     "[b][color=66ddff]2. DYNAMIC DASHBOARD & WIDGETS (MAX 20 / PROFILE)[/color][/b]\n"
     "- Tap '+ Widget' on the top bar to add Switch, Push Button, Slider (PWM), or Sensor Display (up to 20 widgets per profile).\n"
     "- Switch, Push Button, and Slider support CUSTOM1 through CUSTOM6 values.\n"
-    "- Sensor Display is receive-only (no TX sending fields): set Below (< Red), Upper (> Green), and Unit; values between them or when unset stay [color=ffe040]Yellow[/color].\n"
-    "- Switch, Push Button, and Sensor Display take half width (2 per row); Slider uses full width.\n"
+    "- Sensor Display is receive-only: set Below (< Red), Upper (> Green), and Unit; values between them or when unset stay [color=ffe040]Yellow[/color].\n"
+    "- Live Sensor Display values automatically reset to '--' (WAIT) on Bluetooth disconnect or app restart.\n"
     "- Tap 'Edit UI' beside the profile selector to reorder, edit settings, or delete any widget.\n\n"
 
     "[b][color=66ddff]3. PROJECT PROFILES[/color][/b]\n"
@@ -136,7 +137,7 @@ APP_GUIDE_TEXT = (
     "[b][color=66ddff]4. UNIVERSAL PACKET FORMAT (< , > + \\n)[/color][/b]\n"
     "- All packets use [b]<[/b] start, [b],[/b] separator, [b]>[/b] end, and [b]\\n[/b] newline.\n"
     "- [b]8-Box (Single Widget):[/b] Sends only the widget you tap/move using Boxes 1 to 8.\n"
-    "- [b]All Widgets (Combined):[/b] Sends live values together in ONE single packet.\n\n"
+    "- [b]All Widgets (Combined):[/b] Select MAC 1/2/3/ALL on Dashboard and send live values together in ONE packet.\n\n"
 
     "[b][color=66ddff]5. REPLY HANDSHAKE, SENSOR RX RATE & TX[/color][/b]\n"
     "- Turn ON 'Wait for Controller Reply' in Format settings to wait for controller reply.\n"
@@ -149,7 +150,8 @@ APP_GUIDE_TEXT = (
     "- Format: [b][color=55ff99]<pin,value>\\n[/color][/b]\n\n"
 
     "[b][color=66ddff]7. TERMINAL / LOG VIEW[/color][/b]\n"
-    "- Select a box option (e.g. 1: PIN, 2: VAL, 3: CUSTOM1..8: CUSTOM6) beside 'Send All' to send that field of all widgets with the selected box number in the first box.\n"
+    "- Select target controller (MAC 1, MAC 2, MAC 3, or ALL) for Manual Send, Send All, and Sim RX.\n"
+    "- Select a box option (1: PIN .. 8: CUSTOM6) beside 'Send All' to send that field of all widgets.\n"
     "- [color=44ccff][TX][/color] = Sent  |  [color=44ee88][RX][/color] = Received  |  [color=ffcc55][SYS][/color] = System  |  [color=ff5555][ERR][/color] = Error"
 )
 
@@ -1038,7 +1040,7 @@ class HC05Channel:
 
 
 # ==========================================
-# Multi-HC-05 Bluetooth Manager (3 MACs + 5s Check/Auto-Connect)
+# Multi-HC-05 Bluetooth Manager (3 MACs + ALL + 5s Check/Auto-Connect)
 # ==========================================
 class HC05Manager:
     def __init__(self, on_status, on_log, on_rx_data=None, on_slot_status=None):
@@ -1131,6 +1133,13 @@ class HC05Manager:
             ch.unlock_queue()
 
     def simulate_rx(self, text="", slot_name="MAC 1"):
+        if slot_name == "ALL":
+            targets = [s for s in MAC_SLOTS if self.channels[s].enabled] or ["MAC 1"]
+            for s in targets:
+                ch = self.channels[s]
+                reply = text.strip() if text and text.strip() else (ch.expected_reply or "OK")
+                ch._handle_incoming_line(reply)
+            return
         ch = self.channels.get(slot_name, self.channels["MAC 1"])
         reply = text.strip() if text and text.strip() else (ch.expected_reply or "OK")
         ch._handle_incoming_line(reply)
@@ -1155,6 +1164,17 @@ class HC05Manager:
             ch.disconnect(silent=silent, status_label="Disconnected" if ch.enabled else "OFF")
 
     def send(self, command_str, slot_name="MAC 1"):
+        if slot_name == "ALL":
+            enabled = [s for s in MAC_SLOTS if self.channels[s].enabled]
+            if not enabled:
+                self._emit_log("SYS", f"No MAC enabled for ALL send: {command_str}")
+                return False
+            ok_any = False
+            for s in enabled:
+                if self.channels[s].send(command_str):
+                    ok_any = True
+            return ok_any
+
         target_slot = slot_name if slot_name in self.channels else "MAC 1"
         ch = self.channels[target_slot]
         return ch.send(command_str)
@@ -1314,7 +1334,7 @@ class DashboardScreen(Screen):
         prof_row.add_widget(btn_prof_mgr)
         root.add_widget(prof_row)
 
-        # --- Row 3: Send All (Combined Mode) & Mini Log View Strip (Placed Above Widgets) ---
+        # --- Row 3: Send All (Combined Mode + MAC Selector) & Mini Log View Strip ---
         self.top_strip = BoxLayout(
             orientation='vertical',
             spacing=dp(6),
@@ -1446,16 +1466,47 @@ class DashboardScreen(Screen):
         self.top_strip.clear_widgets()
         app = App.get_running_app()
         if app.protocol_settings.get("send_mode") == MODE_ALL_COMBINED:
-            btn_all = GlassButton(
-                text="Send All Screen Widgets (Combined)",
-                font_size=13,
-                bg_color=BTN_SUCCESS,
-                border_color=CARD_BORDER_ACTIVE,
+            comb_row = BoxLayout(
+                orientation='horizontal',
+                spacing=dp(6),
                 size_hint_y=None,
                 height=dp(38)
             )
-            btn_all.bind(on_release=lambda x: app.send_all_widgets(mac_slot="MAC 1"))
-            self.top_strip.add_widget(btn_all)
+            saved_mac = app.protocol_settings.get("combined_mac_slot", "MAC 1")
+            if saved_mac not in TARGET_MAC_OPTIONS:
+                saved_mac = "MAC 1"
+
+            sp_comb_mac = Spinner(
+                text=saved_mac,
+                values=TARGET_MAC_OPTIONS,
+                background_normal='',
+                background_color=(0.14, 0.34, 0.62, 0.80),
+                color=TEXT_CYAN,
+                font_size=dp(11.5),
+                bold=True,
+                size_hint_x=None,
+                width=dp(78)
+            )
+
+            def on_comb_mac(inst, val):
+                if val in TARGET_MAC_OPTIONS:
+                    app.protocol_settings["combined_mac_slot"] = val
+                    app.schedule_save_state()
+
+            sp_comb_mac.bind(text=on_comb_mac)
+
+            btn_all = GlassButton(
+                text="Send All Widgets (Combined)",
+                font_size=12.5,
+                bg_color=BTN_SUCCESS,
+                border_color=CARD_BORDER_ACTIVE,
+                size_hint_x=1
+            )
+            btn_all.bind(on_release=lambda x: app.send_all_widgets(mac_slot=sp_comb_mac.text))
+
+            comb_row.add_widget(sp_comb_mac)
+            comb_row.add_widget(btn_all)
+            self.top_strip.add_widget(comb_row)
             self.top_strip.add_widget(self.mini_log_btn)
             self.top_strip.height = dp(38) + dp(6) + dp(36)
         else:
@@ -1909,9 +1960,20 @@ class DashboardScreen(Screen):
                 upper_str = entry["upper"]
                 read_lbl.text = f"{val} {unit}".strip()
                 read_lbl.color = get_sensor_range_color(val, below_str, upper_str)
-                rx_status.text = f"RX {source_mac}"
+                rx_status.text = f"RX {source_mac[-1]}"
                 rx_status.bold = True
                 rx_status.color = TEXT_CYAN
+
+    def reset_sensor_pin(self, pin):
+        """Reset visible Sensor Display cards for `pin` back to '--' (WAIT)."""
+        if pin in self.sensor_entries:
+            for entry in self.sensor_entries[pin]:
+                unit = entry["unit"]
+                entry["read_lbl"].text = f"-- {unit}".strip()
+                entry["read_lbl"].color = SENSOR_COLOR_DEFAULT
+                entry["rx_status"].text = "WAIT"
+                entry["rx_status"].bold = False
+                entry["rx_status"].color = TEXT_MUTED
 
     def update_mini_log(self, ts, tag, msg):
         if tag == "ERR":
@@ -2607,6 +2669,7 @@ class ProtocolScreen(Screen):
         self.update_preview()
 
     def _collect_settings(self):
+        app = App.get_running_app()
         boxes = []
         for i, (sp, inp) in enumerate(self.box_widgets):
             slot_cfg = BOX_SLOT_CONFIG[i]
@@ -2619,8 +2682,12 @@ class ProtocolScreen(Screen):
                 "source": src,
                 "default": val
             })
+        comb_mac = app.protocol_settings.get("combined_mac_slot", "MAC 1")
+        if comb_mac not in TARGET_MAC_OPTIONS:
+            comb_mac = "MAC 1"
         return {
             "send_mode": self.sp_send_mode.text,
+            "combined_mac_slot": comb_mac,
             "start_marker": START_MARKER,
             "separator": SEPARATOR,
             "end_marker": END_MARKER,
@@ -3101,7 +3168,7 @@ class ProfileManagerScreen(Screen):
 
 
 # ==========================================
-# Screen 6: Terminal / Log View (with Box-Field Send All & App Guide)
+# Screen 6: Terminal / Log View (with MAC Selector, Box-Field Send All & App Guide)
 # ==========================================
 class TerminalScreen(Screen):
     def __init__(self, **kwargs):
@@ -3139,9 +3206,22 @@ class TerminalScreen(Screen):
         top_bar.add_widget(btn_clear)
         root.add_widget(top_bar)
 
-        # Terminal-only Send All + Widget Box Value Selector + Sim RX
-        quick_row = BoxLayout(size_hint_y=None, height=dp(38), spacing=dp(6))
-        qb_all = GlassButton(text="Send All", font_size=11.5, bg_color=BTN_SUCCESS, size_hint_x=0.30)
+        # Terminal Controls: Target MAC (MAC 1/2/3/ALL) + Send All + Box Selector + Sim RX
+        quick_row = BoxLayout(size_hint_y=None, height=dp(38), spacing=dp(5))
+
+        self.sp_term_mac = Spinner(
+            text=TARGET_MAC_OPTIONS[0],
+            values=TARGET_MAC_OPTIONS,
+            background_normal='',
+            background_color=(0.14, 0.34, 0.62, 0.80),
+            color=TEXT_CYAN,
+            font_size=dp(11),
+            bold=True,
+            size_hint_x=0.22
+        )
+        quick_row.add_widget(self.sp_term_mac)
+
+        qb_all = GlassButton(text="Send All", font_size=11, bg_color=BTN_SUCCESS, size_hint_x=0.24)
         qb_all.bind(on_release=self.trigger_terminal_send_all)
         quick_row.add_widget(qb_all)
 
@@ -3150,14 +3230,14 @@ class TerminalScreen(Screen):
             values=TERMINAL_BOX_OPTIONS,
             background_normal='',
             background_color=(0.14, 0.34, 0.62, 0.78),
-            color=TEXT_CYAN,
-            font_size=dp(11.5),
+            color=TEXT_MAIN,
+            font_size=dp(11),
             bold=True,
-            size_hint_x=0.44
+            size_hint_x=0.34
         )
         quick_row.add_widget(self.sp_term_box)
 
-        qb_rx = GlassButton(text="Sim RX", font_size=11.5, bg_color=BTN_WARN, size_hint_x=0.26)
+        qb_rx = GlassButton(text="Sim RX", font_size=11, bg_color=BTN_WARN, size_hint_x=0.20)
         qb_rx.bind(on_release=self.trigger_sim_rx)
         quick_row.add_widget(qb_rx)
         root.add_widget(quick_row)
@@ -3199,6 +3279,10 @@ class TerminalScreen(Screen):
         app = App.get_running_app()
         ex_rx = app.get_rx_format_string("0", "28.5")
         self.cmd_input.hint_text = f"Manual TX (or {ex_rx} & tap Sim RX)"
+
+    def _get_selected_mac_target(self):
+        val = self.sp_term_mac.text
+        return val if val in TARGET_MAC_OPTIONS else "MAC 1"
 
     def _parse_selected_box(self):
         """Return (box_number, field_name) from the Terminal-only box selector."""
@@ -3253,7 +3337,7 @@ class TerminalScreen(Screen):
 
     def trigger_terminal_send_all(self, *args):
         pkt = self.build_terminal_field_packet()
-        App.get_running_app().bt.send(pkt, slot_name="MAC 1")
+        App.get_running_app().bt.send(pkt, slot_name=self._get_selected_mac_target())
 
     def open_app_guide(self, *args):
         """Show complete English documentation explaining how all app features work."""
@@ -3311,7 +3395,7 @@ class TerminalScreen(Screen):
 
     def trigger_sim_rx(self, *args):
         txt = self.cmd_input.text.strip()
-        App.get_running_app().bt.simulate_rx(txt, slot_name="MAC 1")
+        App.get_running_app().bt.simulate_rx(txt, slot_name=self._get_selected_mac_target())
         if txt:
             self.cmd_input.text = ""
 
@@ -3339,7 +3423,7 @@ class TerminalScreen(Screen):
     def send_manual(self, *args):
         cmd = self.cmd_input.text.strip()
         if cmd:
-            App.get_running_app().bt.send(cmd, slot_name="MAC 1")
+            App.get_running_app().bt.send(cmd, slot_name=self._get_selected_mac_target())
             self.cmd_input.text = ""
 
     def go_back(self, *args):
@@ -3361,6 +3445,12 @@ class ProControllerApp(App):
         self._sensor_last_ui_time = {}
         self._sensor_flush_timers = {}
         self._logged_bar_height = False
+        self._is_paused = False
+        self._file_lock = threading.Lock()
+
+        # Live-only RX sensor maps (never persisted to JSON; reset on disconnect/restart)
+        self.sensor_values = {}
+        self.sensor_sources = {}
 
         try:
             os.makedirs(self.user_data_dir, exist_ok=True)
@@ -3399,6 +3489,8 @@ class ProControllerApp(App):
 
         def on_slot_status(slot_name, is_connected, text):
             self.connection.update_slot_status(slot_name, is_connected, text)
+            if not is_connected and str(text) != "Connecting...":
+                self.reset_sensors_for_mac(slot_name)
 
         self.bt = HC05Manager(
             on_status=self.dashboard.update_bt_status,
@@ -3408,8 +3500,101 @@ class ProControllerApp(App):
         )
         self._sync_bt_from_settings()
 
+        # Bind Android Back button / Swipe-Back gesture
+        Window.bind(on_keyboard=self._on_keyboard)
+
         Clock.schedule_once(lambda dt: self._init_dashboard_ready(), 0)
         return self.root_layout
+
+    # ==========================================
+    # ANDROID BACK BUTTON / SWIPE-BACK HANDLER
+    # ==========================================
+    def _on_keyboard(self, window, key, scancode=None, codepoint=None, modifier=None):
+        if key != 27:  # Escape / Android Back key
+            return False
+
+        # 1. Close any open modal dialog first (Reply Editor / App Guide)
+        for child in list(Window.children):
+            if isinstance(child, ModalView):
+                child.dismiss()
+                return True
+
+        # 2. Return to Dashboard from any sub-screen (auto-saves via screen's go_back)
+        if hasattr(self, "sm") and self.sm.current != 'dashboard':
+            cur = self.sm.current_screen
+            if cur is not None and hasattr(cur, 'go_back'):
+                cur.go_back()
+            else:
+                self.sm.transition = SlideTransition(direction='right')
+                self.sm.current = 'dashboard'
+            return True
+
+        # 3. On Dashboard, let Android handle Back normally
+        return False
+
+    # ==========================================
+    # ANDROID SCREEN-LOCK AUTO-KILL (STAYS IN RECENTS)
+    # ==========================================
+    def _is_screen_locked_or_off(self):
+        if not IS_ANDROID_APK:
+            return False
+        try:
+            from jnius import autoclass
+            PythonActivity = autoclass('org.kivy.android.PythonActivity')
+            Context = autoclass('android.content.Context')
+            activity = PythonActivity.mActivity
+            if activity is None:
+                return False
+            pm = activity.getSystemService(Context.POWER_SERVICE)
+            if pm is not None:
+                try:
+                    if not pm.isInteractive():
+                        return True
+                except Exception:
+                    try:
+                        if not pm.isScreenOn():
+                            return True
+                    except Exception:
+                        pass
+            km = activity.getSystemService(Context.KEYGUARD_SERVICE)
+            if km is not None:
+                try:
+                    if km.isKeyguardLocked():
+                        return True
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        return False
+
+    def _kill_process_keep_in_recents(self):
+        """Atomically save JSON state, close all BT sockets, and kill process cleanly (keeps Recents)."""
+        try:
+            self.save_state()
+        except Exception:
+            pass
+        try:
+            if hasattr(self, "bt"):
+                self.bt.shutdown()
+        except Exception:
+            pass
+        if IS_ANDROID_APK:
+            try:
+                from jnius import autoclass
+                AndroidProcess = autoclass('android.os.Process')
+                AndroidProcess.killProcess(AndroidProcess.myPid())
+            except Exception:
+                pass
+        os._exit(0)
+
+    def _delayed_lock_check(self):
+        for delay in (0.35, 0.85):
+            time.sleep(delay)
+            if not self._is_paused:
+                return
+            if self._is_screen_locked_or_off():
+                self._kill_process_keep_in_recents()
+                return
 
     # ==========================================
     # ANDROID BOTTOM SWIPE BAR DETECTION (FALLBACK 20dp)
@@ -3502,7 +3687,7 @@ class ProControllerApp(App):
         _query()
 
     def reload_from_json(self, apply_to_bt=True):
-        """Load persisted profiles, widget states, sensor values, MACs, and protocol settings from JSON."""
+        """Load persisted profiles, widget states, MACs, and protocol settings from JSON (live RX is not persisted)."""
         saved = self._load_json(self.state_file, {})
         if not isinstance(saved, dict):
             saved = {}
@@ -3536,12 +3721,6 @@ class ProControllerApp(App):
         loaded_states = saved.get("widget_states")
         self.widget_states = copy.deepcopy(loaded_states) if isinstance(loaded_states, dict) else {}
 
-        loaded_sensors = saved.get("sensor_values")
-        self.sensor_values = copy.deepcopy(loaded_sensors) if isinstance(loaded_sensors, dict) else {}
-
-        loaded_sources = saved.get("sensor_sources")
-        self.sensor_sources = copy.deepcopy(loaded_sources) if isinstance(loaded_sources, dict) else {}
-
         self.bt_settings = normalize_bt_settings(saved.get("bt_settings"))
 
         ps = saved.get("protocol_settings") if isinstance(saved.get("protocol_settings"), dict) else {}
@@ -3549,9 +3728,13 @@ class ProControllerApp(App):
         raw_mode = ps.get("send_mode")
         if raw_mode == "10-Box (Single Widget)":
             raw_mode = MODE_SINGLE_8BOX
+        comb_mac = ps.get("combined_mac_slot", "MAC 1")
+        if comb_mac not in TARGET_MAC_OPTIONS:
+            comb_mac = "MAC 1"
 
         self.protocol_settings = {
             "send_mode": raw_mode if raw_mode in SEND_MODE_OPTIONS else MODE_SINGLE_8BOX,
+            "combined_mac_slot": comb_mac,
             "start_marker": START_MARKER,
             "separator": SEPARATOR,
             "end_marker": END_MARKER,
@@ -3645,12 +3828,14 @@ class ProControllerApp(App):
         self._resume_anim_ev = Clock.schedule_once(_run_stagger, 0.05)
 
     def on_start(self):
+        self._is_paused = False
         if hasattr(self, "bt"):
             self.bt.set_paused(False)
         Clock.schedule_once(lambda dt: self._detect_android_bottom_bar_height(), 0.2)
         Clock.schedule_once(lambda dt: self._detect_android_bottom_bar_height(), 0.9)
 
     def on_pause(self):
+        self._is_paused = True
         self._cancel_resume_timers()
         self._cancel_sensor_flush_timers()
         if hasattr(self, "bt"):
@@ -3659,9 +3844,15 @@ class ProControllerApp(App):
             self.save_state()
         except Exception:
             pass
+        if IS_ANDROID_APK:
+            if self._is_screen_locked_or_off():
+                self._kill_process_keep_in_recents()
+                return False
+            threading.Thread(target=self._delayed_lock_check, daemon=True).start()
         return True
 
     def on_resume(self):
+        self._is_paused = False
         self._cancel_resume_timers()
         if hasattr(self, "bt"):
             self.bt.set_paused(False)
@@ -3732,18 +3923,48 @@ class ProControllerApp(App):
         """Return the universal 2-box RX format string (<pin,value>)."""
         return f"{START_MARKER}{pin_txt}{SEPARATOR}{val_txt}{END_MARKER}"
 
+    def reset_sensors_for_mac(self, slot_name=None):
+        """Reset live Sensor Display values to '--' (WAIT) when their MAC (or all MACs) disconnect."""
+        no_mac_connected = True
+        if hasattr(self, "bt"):
+            no_mac_connected = not any(ch.is_actually_connected() for ch in self.bt.channels.values())
+
+        all_pins = (
+            set(self.sensor_values.keys())
+            | set(self.sensor_sources.keys())
+            | set(self.dashboard.sensor_entries.keys())
+        )
+        for pin in all_pins:
+            src = self.sensor_sources.get(pin)
+            if slot_name is None or no_mac_connected or src == slot_name:
+                ev = self._sensor_flush_timers.pop(pin, None)
+                if ev is not None:
+                    Clock.unschedule(ev)
+                self._sensor_last_ui_time.pop(pin, None)
+                self.sensor_values.pop(pin, None)
+                self.sensor_sources.pop(pin, None)
+                self.dashboard.reset_sensor_pin(pin)
+
     def _commit_sensor_ui(self, pin):
         """Render the latest stored value for `pin` onto Sensor Display cards."""
         self._sensor_flush_timers.pop(pin, None)
         if pin not in self.sensor_values:
             return
-        val = self.sensor_values[pin]
         src_mac = self.sensor_sources.get(pin, "MAC 1")
+        if hasattr(self, "bt") and src_mac in self.bt.channels:
+            if not self.bt.channels[src_mac].is_actually_connected():
+                return
+        val = self.sensor_values[pin]
         self._sensor_last_ui_time[pin] = time.time()
         self.dashboard.apply_sensor_value(pin, val, source_mac=src_mac)
 
     def handle_sensor_rx(self, line, slot_name="MAC 1"):
-        """Parse <pin,value>, store latest value immediately, and update UI at configured interval."""
+        """Parse <pin,value>, store latest live value in memory, and update UI at configured interval."""
+        src_mac = slot_name if slot_name in MAC_SLOTS else "MAC 1"
+        if hasattr(self, "bt") and src_mac in self.bt.channels:
+            if not self.bt.channels[src_mac].is_actually_connected():
+                return
+
         s = line.strip()
         if not s.startswith(START_MARKER) or not s.endswith(END_MARKER):
             return
@@ -3760,10 +3981,8 @@ class ProControllerApp(App):
         if not pin or not val:
             return
 
-        src_mac = slot_name if slot_name in MAC_SLOTS else "MAC 1"
         self.sensor_values[pin] = val
         self.sensor_sources[pin] = src_mac
-        self.schedule_save_state()
 
         interval = safe_float(
             self.protocol_settings.get("sensor_rx_interval", DEFAULT_SENSOR_RX_INTERVAL),
@@ -3863,10 +4082,11 @@ class ProControllerApp(App):
         )
         return self.bt.send(pkt, slot_name=mac_slot)
 
-    def send_all_widgets(self, mac_slot="MAC 1"):
+    def send_all_widgets(self, mac_slot=None):
         """Send one combined packet with all active dashboard widget values."""
+        target = mac_slot if mac_slot in TARGET_MAC_OPTIONS else self.protocol_settings.get("combined_mac_slot", "MAC 1")
         pkt = self.build_combined_packet()
-        return self.bt.send(pkt, slot_name=mac_slot)
+        return self.bt.send(pkt, slot_name=target)
 
     def send_widget_action(self, pin="0", val=None,
                            custom1="", custom2="", custom3="",
@@ -3882,15 +4102,17 @@ class ProControllerApp(App):
         )
 
     def _load_json(self, path, default):
-        try:
-            if os.path.exists(path):
-                with open(path, 'r', encoding='utf-8') as f:
-                    return json.load(f)
-        except Exception:
-            pass
+        with self._file_lock:
+            try:
+                if os.path.exists(path):
+                    with open(path, 'r', encoding='utf-8') as f:
+                        return json.load(f)
+            except Exception:
+                pass
         return default
 
     def save_state(self):
+        """Atomically save persistent settings to JSON (live sensor RX values are excluded)."""
         Clock.unschedule(self._deferred_save)
         data = {
             "profiles": self.profiles,
@@ -3898,24 +4120,35 @@ class ProControllerApp(App):
             "bt_settings": self.bt_settings,
             "protocol_settings": self.protocol_settings,
             "widget_states": self.widget_states,
-            "sensor_values": self.sensor_values,
-            "sensor_sources": self.sensor_sources,
         }
-        try:
-            tmp_file = self.state_file + ".tmp"
-            with open(tmp_file, 'w', encoding='utf-8') as f:
-                json.dump(data, f, indent=2)
-            os.replace(tmp_file, self.state_file)
-        except Exception:
+        with self._file_lock:
             try:
-                with open(self.state_file, 'w', encoding='utf-8') as f:
+                folder = os.path.dirname(self.state_file)
+                if folder and not os.path.exists(folder):
+                    os.makedirs(folder, exist_ok=True)
+                tmp_file = self.state_file + ".tmp"
+                with open(tmp_file, 'w', encoding='utf-8') as f:
                     json.dump(data, f, indent=2)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp_file, self.state_file)
             except Exception:
-                pass
+                try:
+                    with open(self.state_file, 'w', encoding='utf-8') as f:
+                        json.dump(data, f, indent=2)
+                        f.flush()
+                        os.fsync(f.fileno())
+                except Exception:
+                    pass
 
     def on_stop(self):
+        try:
+            Window.unbind(on_keyboard=self._on_keyboard)
+        except Exception:
+            pass
         self._cancel_resume_timers()
         self._cancel_sensor_flush_timers()
+        self.reset_sensors_for_mac(None)
         if hasattr(self, "bt"):
             self.bt.set_paused(True)
         try:
