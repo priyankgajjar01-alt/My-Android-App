@@ -11,12 +11,14 @@ from kivy.uix.popup import Popup
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.label import Label
+from kivy.uix.widget import Widget
 from kivy.core.window import Window
 from kivy.utils import platform
 from kivy.metrics import dp
 
 # JNI Check (Android mate)
 is_real_android = False
+run_on_ui_thread = None
 if platform == 'android':
     try:
         from jnius import autoclass
@@ -28,6 +30,10 @@ if platform == 'android':
         PythonActivity = autoclass('org.kivy.android.PythonActivity')
         Context = autoclass('android.content.Context')
         AndroidProcess = autoclass('android.os.Process')
+        try:
+            from android.runnable import run_on_ui_thread
+        except Exception:
+            run_on_ui_thread = None
         is_real_android = True
     except Exception as e:
         print("JNI Loading Error:", e)
@@ -245,6 +251,17 @@ KV = '''
                 pos: self.pos
                 size: self.size
                 radius: [9, 9, 9, 9]
+
+# ===== PURE BLACK BOTTOM BAR (Matches Android Swipe/Navigation Bar Height) =====
+<BottomBlackBar>:
+    size_hint_y: None
+    height: app.bottom_bar_height
+    canvas.before:
+        Color:
+            rgba: [0, 0, 0, 1]
+        Rectangle:
+            pos: self.pos
+            size: self.size
 
 # ===== MAC CONFIG ROW INSIDE SETTINGS =====
 <MacConfigRow>:
@@ -959,7 +976,7 @@ BoxLayout:
             font_size: '16sp'
             on_release: app.open_settings()
 
-    # Extra Compact Log View Card occupying remaining space above A0-A5 block
+    # Compact Log View Card (Auto-shrinks for bottom navy gap + black swipe bar)
     BoxLayout:
         size_hint_y: 1
         padding: ['10dp', '4dp', '10dp', '0dp']
@@ -995,12 +1012,12 @@ BoxLayout:
                     spacing: '2dp'
                     padding: ['2dp', '2dp', '6dp', '2dp']
 
-    # Cards Block (6 Analog RX Cards A0-A5 + 15 Switch Cards S1-S15) with Safe Bottom Gap for Android Navigation
+    # Cards Block (6 Analog RX Cards A0-A5 + 15 Switch Cards S1-S15 - Unchanged Sizes)
     BoxLayout:
         orientation: 'vertical'
         size_hint_y: None
         height: self.minimum_height
-        padding: ['10dp', '6dp', '10dp', '24dp']
+        padding: ['10dp', '6dp', '10dp', '8dp']
 
         BoxLayout:
             orientation: 'vertical'
@@ -1135,6 +1152,14 @@ BoxLayout:
                     card_name: app.s15_name
                     card_id: 15
                     is_on: bool(app.s15_state)
+
+    # Bottom App-Background Gap below S13-S15 (40dp = exact height of Connect & Settings buttons)
+    Widget:
+        size_hint_y: None
+        height: '40dp'
+
+    # Pure Black Bottom Bar matching Android Swipe / Navigation Bar height (fallback 20dp)
+    BottomBlackBar:
 '''
 
 
@@ -1153,6 +1178,10 @@ class ControlCard(BoxLayout):
     card_name = StringProperty('S1')
     card_id = NumericProperty(1)
     is_on = BooleanProperty(False)
+
+
+class BottomBlackBar(Widget):
+    pass
 
 
 class MacConfigRow(BoxLayout):
@@ -1204,6 +1233,9 @@ class BluetoothApp(App):
     HEARTBEAT_INTERVAL = 5.0
     ANALOG_PINS = ("A0", "A1", "A2", "A3", "A4", "A5")
     MAC_IDS = (1, 2, 3)
+
+    # Bottom black bar height (auto-detected from Android swipe/nav bar, fallback 20dp)
+    bottom_bar_height = NumericProperty(dp(20))
 
     # 3 MAC Addresses, Enable toggles, and Live Statuses
     mac1 = StringProperty("98:D3:31:F4:XX:XX")
@@ -1305,6 +1337,7 @@ class BluetoothApp(App):
         self._save_ev = None
         self._settings_loaded = False
         self._ui_ready = False
+        self._logged_bar_height = False
 
         self._latest_analog_rx = {p: None for p in self.ANALOG_PINS}
         self._analog_last_ui_time = {p: 0.0 for p in self.ANALOG_PINS}
@@ -1324,6 +1357,93 @@ class BluetoothApp(App):
 
         self._refresh_all_status_ui()
         return self.root
+
+    # ==========================================
+    # ANDROID BOTTOM SWIPE BAR DETECTION (FALLBACK 20dp)
+    # ==========================================
+    @mainthread
+    def _apply_bottom_bar_height(self, px_val, source_label):
+        min_px = dp(16)
+        max_px = dp(56)
+        if px_val and px_val > 0:
+            final_px = max(min_px, min(max_px, float(px_val)))
+        else:
+            final_px = float(dp(20))
+            source_label = "fallback 20dp"
+
+        self.bottom_bar_height = final_px
+        if not self._logged_bar_height:
+            self._logged_bar_height = True
+            self.log(f"Bottom black bar: {int(round(final_px))}px ({source_label})")
+
+    def _detect_android_bottom_bar_height(self):
+        """Read Android swipe/navigation bar height even when hidden in immersive mode."""
+        if not is_real_android:
+            self._apply_bottom_bar_height(dp(20), "default 20dp")
+            return
+
+        def _query():
+            nav_px = 0
+            src = "fallback 20dp"
+            try:
+                activity = PythonActivity.mActivity
+                if activity is not None:
+                    window = activity.getWindow()
+                    decor = window.getDecorView() if window is not None else None
+                    insets = decor.getRootWindowInsets() if decor is not None else None
+
+                    # 1. Android 11+ (API 30+): exact bar height even while hidden
+                    if insets is not None:
+                        try:
+                            WindowInsetsType = autoclass('android.view.WindowInsets$Type')
+                            nav_insets = insets.getInsetsIgnoringVisibility(WindowInsetsType.navigationBars())
+                            if nav_insets is not None and int(nav_insets.bottom) > 0:
+                                nav_px = int(nav_insets.bottom)
+                                src = "navBars inset"
+                            if nav_px <= 0:
+                                gest_insets = insets.getInsets(WindowInsetsType.mandatorySystemGestures())
+                                if gest_insets is not None and int(gest_insets.bottom) > 0:
+                                    nav_px = int(gest_insets.bottom)
+                                    src = "gesture inset"
+                        except Exception:
+                            pass
+
+                        # 2. Android 6-10 stable inset fallback
+                        if nav_px <= 0:
+                            try:
+                                stable_b = int(insets.getStableInsetBottom())
+                                if stable_b > 0:
+                                    nav_px = stable_b
+                                    src = "stable inset"
+                            except Exception:
+                                pass
+
+                    # 3. System resource fallback (gesture height or navigation_bar_height)
+                    if nav_px <= 0:
+                        try:
+                            res = activity.getResources()
+                            for dimen_name in ("navigation_bar_gesture_height", "navigation_bar_height"):
+                                res_id = res.getIdentifier(dimen_name, "dimen", "android")
+                                if res_id > 0:
+                                    val = int(res.getDimensionPixelSize(res_id))
+                                    if val > 0:
+                                        nav_px = val
+                                        src = dimen_name
+                                        break
+                        except Exception:
+                            pass
+            except Exception as e:
+                print("Bottom bar detect error:", e)
+
+            self._apply_bottom_bar_height(nav_px, src)
+
+        if run_on_ui_thread is not None:
+            try:
+                run_on_ui_thread(_query)()
+                return
+            except Exception:
+                pass
+        _query()
 
     # ==========================================
     # PERSISTENT JSON STORAGE (ATOMIC & SINGLE SOURCE OF TRUTH)
@@ -1554,8 +1674,9 @@ class BluetoothApp(App):
 
     def on_resume(self):
         self._is_paused = False
-        # Re-apply from JSON on resume (e.g. Pop-up view / split-screen transitions)
+        # Re-apply from JSON & re-check swipe bar height on resume
         self.load_settings()
+        Clock.schedule_once(lambda dt: self._detect_android_bottom_bar_height(), 0.25)
 
     # ==========================================
     # MULTI-MAC HELPERS & STATUS UI
@@ -1636,6 +1757,10 @@ class BluetoothApp(App):
         self.log(f"Settings JSON loaded: {os.path.basename(self.settings_path)}")
         enabled_list = [f"M{m}:{self.get_mac_address(m)}" for m in self.MAC_IDS if self.is_mac_enabled(m)]
         self.log("Active MACs: " + (", ".join(enabled_list) if enabled_list else "None"))
+
+        # Detect Android swipe/navigation bar height once DecorView attaches
+        Clock.schedule_once(lambda dt: self._detect_android_bottom_bar_height(), 0.2)
+        Clock.schedule_once(lambda dt: self._detect_android_bottom_bar_height(), 0.9)
 
         if is_real_android:
             try:
