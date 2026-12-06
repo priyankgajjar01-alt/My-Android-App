@@ -105,7 +105,7 @@ jobs:
     - name: Fresh Install Python packages
       run: |
         python3 -m pip install --upgrade pip setuptools wheel
-        python3 -m pip install --upgrade cython==0.29.33 kivy[base] pillow python-for-android==2024.1.21
+        python3 -m pip install --upgrade cython==0.29.33 pillow python-for-android==2024.1.21
 
     # Step 4.2: Auto-generate flat solid Bluetooth logo (icon.png)
     - name: Auto-Generate Bluetooth Logo (icon.png)
@@ -159,7 +159,7 @@ jobs:
         print("Sharp solid icon.png generated successfully!")
         EOF
 
-    # Step 4.5: Verify & prepare clean source folder
+    # Step 4.5: Verify syntax & prepare clean source folder
     - name: Verify source files
       run: |
         echo "Files in repo root:"
@@ -168,11 +168,15 @@ jobs:
         [ -f main.py ] && echo "main.py FOUND" || (echo "main.py MISSING" && exit 1)
         [ -f icon.png ] && echo "icon.png FOUND" || (echo "icon.png MISSING" && exit 1)
 
+        # Quick Python syntax check before starting full Android build
+        python3 -m py_compile main.py
+        echo "main.py syntax OK!"
+
         rm -rf build_src
         mkdir -p build_src
         cp main.py icon.png build_src/
 
-    # Step 5: Build HC05 CONTROLLER APK
+    # Step 5: Build HC05 CONTROLLER APK (matches ProControllerApp main.py)
     - name: Build HC05 CONTROLLER APK
       run: |
         export ANDROID_SDK_ROOT=$HOME/android/sdk
@@ -222,6 +226,11 @@ jobs:
       run: |
         git config user.name "github-actions"
         git config user.email "actions@github.com"
+
+        # Clean build artifacts so rebase never fails on dirty working tree
+        rm -rf build_src __pycache__
+        git checkout -- . || true
+        rm -f icon.png
 
         git checkout -B main
         git pull --rebase origin main || true
