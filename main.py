@@ -64,10 +64,11 @@ TEXT_MAIN = (0.94, 0.97, 1.0, 1)
 TEXT_MUTED = (0.62, 0.74, 0.90, 1)
 TEXT_CYAN = (0.40, 0.86, 1.0, 1)
 
-# Sensor Display Threshold Colors
-SENSOR_COLOR_DEFAULT = (1.0, 0.88, 0.25, 1)  # Yellow (default / inside range / unset)
-SENSOR_COLOR_ABOVE = (0.30, 0.96, 0.55, 1)    # Green (above upper limit)
-SENSOR_COLOR_BELOW = (1.0, 0.36, 0.36, 1)    # Red (below below limit)
+# Sensor Display Threshold Colors (Yellow < Green > Red | Grey 0.0 when idle/disconnected)
+SENSOR_COLOR_IDLE = (0.55, 0.62, 0.72, 1)     # Grey (0.0 waiting / disconnected)
+SENSOR_COLOR_BELOW = (1.0, 0.88, 0.25, 1)     # Yellow (< min value)
+SENSOR_COLOR_NORMAL = (0.30, 0.96, 0.55, 1)   # Green (between min and max, or unset)
+SENSOR_COLOR_ABOVE = (1.0, 0.36, 0.36, 1)     # Red (> max value)
 
 # Uniform Dashboard Card Sizing, Profile Limit & Top/Bottom Scaling
 MAX_WIDGETS_PER_PROFILE = 20
@@ -126,8 +127,8 @@ APP_GUIDE_TEXT = (
     "[b][color=66ddff]2. DYNAMIC DASHBOARD & WIDGETS (MAX 20 / PROFILE)[/color][/b]\n"
     "- Tap '+ Widget' on the top bar to add Switch, Push Button, Slider (PWM), or Sensor Display (up to 20 widgets per profile).\n"
     "- Switch, Push Button, and Slider support CUSTOM1 through CUSTOM6 values.\n"
-    "- Sensor Display is receive-only: set Below (< Red), Upper (> Green), and Unit; values between them or when unset stay [color=ffe040]Yellow[/color].\n"
-    "- Live Sensor Display values automatically reset to '--' (WAIT) on Bluetooth disconnect or app restart.\n"
+    "- Sensor Display is receive-only: set Min (< [color=ffe040]Yellow[/color]), Max (> [color=ff5c5c]Red[/color]), and Unit; values between Min and Max (or unset) show [color=4df58c]Green[/color].\n"
+    "- In normal/waiting state or on Bluetooth disconnect/restart, Sensor Display shows grey [color=8c9eb8]0.0[/color].\n"
     "- Tap 'Edit UI' beside the profile selector to reorder, edit settings, or delete any widget.\n\n"
 
     "[b][color=66ddff]3. PROJECT PROFILES[/color][/b]\n"
@@ -273,17 +274,17 @@ def parse_optional_float(val):
 
 
 def get_sensor_range_color(val, below_str, upper_str):
-    """Return Red if val < below, Green if val > upper, else Yellow (within range or unset)."""
+    """Yellow (< min), Green (min..max inclusive or unset), Red (> max)."""
     cur = parse_optional_float(val)
     if cur is None:
-        return SENSOR_COLOR_DEFAULT
+        return SENSOR_COLOR_NORMAL
     low = parse_optional_float(below_str)
     high = parse_optional_float(upper_str)
     if low is not None and cur < low:
         return SENSOR_COLOR_BELOW
     if high is not None and cur > high:
         return SENSOR_COLOR_ABOVE
-    return SENSOR_COLOR_DEFAULT
+    return SENSOR_COLOR_NORMAL
 
 
 def sanitize_boxes(raw_boxes):
@@ -1218,7 +1219,7 @@ class DashboardScreen(Screen):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.edit_mode = False
-        self.sensor_entries = {}  # pin -> list of dict(read_lbl, rx_status, unit, below, upper)
+        self.sensor_entries = {}  # pin -> list of dict(read_lbl, unit_lbl, rx_status, below, upper)
         self.header_bars = []
 
         root = BoxLayout(
@@ -1829,17 +1830,17 @@ class DashboardScreen(Screen):
         return card
 
     def _build_sensor_card(self, idx, w):
-        """Receive-only Sensor Display card with Red (< below), Green (> upper), Yellow (in between/default)."""
+        """Receive-only Sensor Display: 50dp centered value + 24dp bottom-aligned unit (auto right-shift)."""
         app = App.get_running_app()
         pin = str(w.get("pin", "0")).strip()
         mac_slot = w.get("mac_slot", "MAC 1")
-        unit = w.get("unit", "")
+        unit = str(w.get("unit", "")).strip()
         below_str = str(w.get("color_below", "")).strip()
         upper_str = str(w.get("color_upper", "")).strip()
         saved_rx = app.sensor_values.get(pin)
         last_src = app.sensor_sources.get(pin, mac_slot)
 
-        card = GlassBox(orientation='vertical', padding=[dp(8), dp(6)], spacing=dp(5))
+        card = GlassBox(orientation='vertical', padding=[dp(8), dp(4), dp(8), dp(4)], spacing=0)
         hdr, rx_status = self._build_compact_header(
             idx, w,
             left_text=f"Pin {pin} | {last_src}",
@@ -1849,25 +1850,73 @@ class DashboardScreen(Screen):
         )
         card.add_widget(hdr)
 
-        display_text = f"{saved_rx} {unit}".strip() if saved_rx is not None else f"-- {unit}".strip()
-        val_color = get_sensor_range_color(saved_rx, below_str, upper_str) if saved_rx is not None else SENSOR_COLOR_DEFAULT
+        val_text = str(saved_rx) if saved_rx is not None else "0.0"
+        val_color = get_sensor_range_color(saved_rx, below_str, upper_str) if saved_rx is not None else SENSOR_COLOR_IDLE
+
+        # Centered value + unit area with equal top/bottom gap
+        val_area = BoxLayout(orientation='horizontal', size_hint_y=1)
+        val_area.add_widget(Widget(size_hint_x=1))
+
+        pair_box = BoxLayout(
+            orientation='horizontal',
+            spacing=dp(3) if unit else 0,
+            size_hint=(None, None),
+            height=dp(54),
+            pos_hint={'center_y': 0.5}
+        )
+        pair_box.bind(minimum_width=pair_box.setter('width'))
+
         read_lbl = Label(
-            text=display_text,
-            font_size=dp(21),
+            text=val_text,
+            font_size=dp(50),
             bold=True,
             color=val_color,
-            size_hint_y=1,
-            halign='left',
-            valign='middle',
-            shorten=True
+            size_hint=(None, None)
         )
-        read_lbl.bind(size=read_lbl.setter('text_size'))
-        card.add_widget(read_lbl)
+
+        def _sync_val_size(inst, ts):
+            inst.size = ts
+            pair_box.height = max(ts[1], dp(50))
+
+        read_lbl.bind(texture_size=_sync_val_size)
+        read_lbl.texture_update()
+        _sync_val_size(read_lbl, read_lbl.texture_size)
+        pair_box.add_widget(read_lbl)
+
+        unit_lbl = None
+        if unit:
+            # Bottom-edge aligned 24dp unit label (shifts right automatically as value grows)
+            unit_wrap = BoxLayout(orientation='vertical', size_hint=(None, 1))
+            unit_wrap.add_widget(Widget(size_hint_y=1))
+
+            unit_lbl = Label(
+                text=unit,
+                font_size=dp(24),
+                bold=True,
+                color=val_color,
+                size_hint=(None, None)
+            )
+
+            def _sync_unit_size(inst, ts, wrap=unit_wrap):
+                inst.size = ts
+                wrap.width = ts[0]
+
+            unit_lbl.bind(texture_size=_sync_unit_size)
+            unit_lbl.texture_update()
+            _sync_unit_size(unit_lbl, unit_lbl.texture_size)
+            unit_wrap.add_widget(unit_lbl)
+            # Match visual baseline of 24dp unit with 50dp digits (same bottom gap)
+            unit_wrap.add_widget(Widget(size_hint_y=None, height=dp(6)))
+            pair_box.add_widget(unit_wrap)
+
+        val_area.add_widget(pair_box)
+        val_area.add_widget(Widget(size_hint_x=1))
+        card.add_widget(val_area)
 
         self.sensor_entries.setdefault(pin, []).append({
             "read_lbl": read_lbl,
+            "unit_lbl": unit_lbl,
             "rx_status": rx_status,
-            "unit": unit,
             "below": below_str,
             "upper": upper_str,
         })
@@ -1950,27 +1999,32 @@ class DashboardScreen(Screen):
         return card
 
     def apply_sensor_value(self, pin, val, source_mac="MAC 1"):
-        """Update all visible Sensor Display cards bound to this pin with below/upper color logic."""
+        """Update all visible Sensor Display cards bound to this pin with Yellow < Green > Red logic."""
         if pin in self.sensor_entries:
             for entry in self.sensor_entries[pin]:
                 read_lbl = entry["read_lbl"]
+                unit_lbl = entry.get("unit_lbl")
                 rx_status = entry["rx_status"]
-                unit = entry["unit"]
                 below_str = entry["below"]
                 upper_str = entry["upper"]
-                read_lbl.text = f"{val} {unit}".strip()
-                read_lbl.color = get_sensor_range_color(val, below_str, upper_str)
+                new_color = get_sensor_range_color(val, below_str, upper_str)
+                read_lbl.text = str(val)
+                read_lbl.color = new_color
+                if unit_lbl is not None:
+                    unit_lbl.color = new_color
                 rx_status.text = f"RX {source_mac[-1]}"
                 rx_status.bold = True
                 rx_status.color = TEXT_CYAN
 
     def reset_sensor_pin(self, pin):
-        """Reset visible Sensor Display cards for `pin` back to '--' (WAIT)."""
+        """Reset visible Sensor Display cards for `pin` back to grey 0.0 (WAIT)."""
         if pin in self.sensor_entries:
             for entry in self.sensor_entries[pin]:
-                unit = entry["unit"]
-                entry["read_lbl"].text = f"-- {unit}".strip()
-                entry["read_lbl"].color = SENSOR_COLOR_DEFAULT
+                entry["read_lbl"].text = "0.0"
+                entry["read_lbl"].color = SENSOR_COLOR_IDLE
+                unit_lbl = entry.get("unit_lbl")
+                if unit_lbl is not None:
+                    unit_lbl.color = SENSOR_COLOR_IDLE
                 entry["rx_status"].text = "WAIT"
                 entry["rx_status"].bold = False
                 entry["rx_status"].color = TEXT_MUTED
@@ -2066,10 +2120,10 @@ class WidgetEditorScreen(Screen):
         self.slider_range_row.add_widget(self._linput("Min Value (Slider)", "0", None, "in_min"))
         self.slider_range_row.add_widget(self._linput("Max Value (Slider)", "255", None, "in_max"))
 
-        # Sensor Display only (Below < Red, Upper > Green, Unit)
+        # Sensor Display only (Yellow < Min | Min..Max Green | Max < Red)
         self.sensor_range_row = GridLayout(cols=2, spacing=dp(10), size_hint_y=None, height=dp(70))
-        self.sensor_range_row.add_widget(self._linput("Below Value (Red <)", "e.g. 18", None, "in_below"))
-        self.sensor_range_row.add_widget(self._linput("Upper Value (Green >)", "e.g. 30", None, "in_upper"))
+        self.sensor_range_row.add_widget(self._linput("Min Value (Yellow <)", "e.g. 5", None, "in_below"))
+        self.sensor_range_row.add_widget(self._linput("Max Value (Red >)", "e.g. 10", None, "in_upper"))
 
         self.sensor_unit_box = BoxLayout(orientation='vertical', spacing=dp(4), size_hint_y=None, height=dp(70))
         self.sensor_unit_box.add_widget(self._flbl("Sensor Unit (e.g. C, cm, V)"))
@@ -3924,7 +3978,7 @@ class ProControllerApp(App):
         return f"{START_MARKER}{pin_txt}{SEPARATOR}{val_txt}{END_MARKER}"
 
     def reset_sensors_for_mac(self, slot_name=None):
-        """Reset live Sensor Display values to '--' (WAIT) when their MAC (or all MACs) disconnect."""
+        """Reset live Sensor Display values to grey 0.0 (WAIT) when their MAC (or all MACs) disconnect."""
         no_mac_connected = True
         if hasattr(self, "bt"):
             no_mac_connected = not any(ch.is_actually_connected() for ch in self.bt.channels.values())
