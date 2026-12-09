@@ -17,35 +17,45 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Python 3.10
         uses: actions/setup-python@v5
         with:
           python-version: '3.10'
 
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
       - name: Install system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            git zip unzip openjdk-17-jdk autoconf libtool pkg-config \
-            zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake \
-            libffi-dev libssl-dev automake build-essential ccache \
-            libltdl-dev fonts-dejavu-core
+            git zip unzip wget curl ca-certificates autoconf automake \
+            libtool m4 patch pkg-config zlib1g-dev libncurses5-dev \
+            libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev \
+            build-essential ccache libltdl-dev lld fonts-dejavu-core
 
       - name: Setup Android SDK and NDK 25.1
         run: |
-          mkdir -p $HOME/android-sdk/cmdline-tools
-          cd $HOME/android-sdk/cmdline-tools
+          java -version
+          export ANDROIDSDK="$HOME/android-sdk"
+          mkdir -p "$ANDROIDSDK/cmdline-tools"
+          cd "$ANDROIDSDK/cmdline-tools"
+
           wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O tools.zip
           unzip -q tools.zip
           mv cmdline-tools latest
-          rm tools.zip
+          rm -f tools.zip
 
-          export ANDROIDSDK=$HOME/android-sdk
-          export PATH=$ANDROIDSDK/cmdline-tools/latest/bin:$ANDROIDSDK/platform-tools:$PATH
+          export PATH="$ANDROIDSDK/cmdline-tools/latest/bin:$ANDROIDSDK/platform-tools:$PATH"
 
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager \
+          yes | sdkmanager --sdk_root="$ANDROIDSDK" --licenses > /dev/null 2>&1 || true
+          sdkmanager --sdk_root="$ANDROIDSDK" \
             "platform-tools" \
             "platforms;android-34" \
             "build-tools;34.0.0" \
@@ -57,12 +67,19 @@ jobs:
           echo "ANDROIDNDK=$ANDROIDSDK/ndk/25.1.8937393" >> $GITHUB_ENV
           echo "ANDROIDAPI=34" >> $GITHUB_ENV
           echo "NDKAPI=24" >> $GITHUB_ENV
-          echo "JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64" >> $GITHUB_ENV
+          echo "GRADLE_OPTS=-Xmx2048m -Dorg.gradle.daemon=false" >> $GITHUB_ENV
+          echo "$ANDROIDSDK/cmdline-tools/latest/bin" >> $GITHUB_PATH
+          echo "$ANDROIDSDK/platform-tools" >> $GITHUB_PATH
+          echo "$ANDROIDSDK/build-tools/34.0.0" >> $GITHUB_PATH
 
       - name: Install Python build tools
         run: |
-          python -m pip install --upgrade pip wheel setuptools
-          pip install cython==0.29.36 python-for-android==2024.1.21 pillow
+          python -m pip install --upgrade pip wheel
+          pip install \
+            setuptools==69.5.1 \
+            cython==0.29.36 \
+            python-for-android==2024.1.21 \
+            pillow
 
       - name: Auto-increment version
         id: version
@@ -82,7 +99,9 @@ jobs:
 
       - name: Prepare source and generate Cyan Logo (R) & Splash Screen
         run: |
+          rm -rf build_src
           mkdir -p build_src
+
           if [ -f "main.py" ]; then
             cp main.py build_src/main.py
           elif [ -f "Main.py" ]; then
@@ -111,7 +130,6 @@ jobs:
               return ImageFont.load_default()
 
           def draw_r_badge(draw, x0, y0, box_size):
-              """Draw crisp solid cyan rounded outline box with centered bold 'R'."""
               radius = int(box_size * 0.20)
               stroke = max(10, int(box_size * 0.045))
               draw.rounded_rectangle(
@@ -129,23 +147,16 @@ jobs:
               ty = y0 + (box_size - th) / 2 - bbox[1]
               draw.text((tx, ty), "R", fill=CYAN, font=font_r)
 
-          # ----------------------------------------------------------
-          # 1. Main APK Logo (icon.png): 512x512
-          # ----------------------------------------------------------
+          # 1. Main APK Logo (icon.png): 512x512 — Cyan R only
           icon_size = 512
           icon = Image.new("RGB", (icon_size, icon_size), BG)
           idraw = ImageDraw.Draw(icon)
-
           pad = 42
           draw_r_badge(idraw, pad, pad, icon_size - (pad * 2))
-
           icon.save("build_src/icon.png", "PNG")
           print("Generated build_src/icon.png")
 
-          # ----------------------------------------------------------
-          # 2. Splash Screen (presplash.png): 1080x1920
-          #    Top: Main R Logo | Bottom: Cyan "APK Runner"
-          # ----------------------------------------------------------
+          # 2. Splash Screen (presplash.png): 1080x1920 — Top R Logo + Bottom APK Runner
           sw, sh = 1080, 1920
           splash = Image.new("RGB", (sw, sh), BG)
           sdraw = ImageDraw.Draw(splash)
@@ -154,7 +165,6 @@ jobs:
           gap = 85
           title_text = "APK Runner"
 
-          # Auto-fit title width to ~64% of screen width (slightly wider than logo)
           font_size = 130
           while font_size > 40:
               tfont = load_font(font_size)
@@ -168,11 +178,9 @@ jobs:
           total_height = logo_box + gap + th
           start_y = (sh - total_height) / 2
 
-          # Draw centered R logo
           logo_x = (sw - logo_box) / 2
           draw_r_badge(sdraw, logo_x, start_y, logo_box)
 
-          # Draw centered "APK Runner" directly below logo
           text_x = (sw - tw) / 2 - tbbox[0]
           text_y = start_y + logo_box + gap - tbbox[1]
           sdraw.text((text_x, text_y), title_text, fill=CYAN, font=tfont)
@@ -180,6 +188,8 @@ jobs:
           splash.save("build_src/presplash.png", "PNG")
           print("Generated build_src/presplash.png")
           EOF
+
+          ls -lh build_src/
 
       - name: Build APK with python-for-android
         run: |
@@ -192,8 +202,8 @@ jobs:
             --bootstrap=sdl2 \
             --requirements=python3,kivy,pyjnius,android,pillow \
             --arch=arm64-v8a \
-            --sdk-dir=$ANDROIDSDK \
-            --ndk-dir=$ANDROIDNDK \
+            --sdk-dir="$ANDROIDSDK" \
+            --ndk-dir="$ANDROIDNDK" \
             --android-api=34 \
             --ndk-api=24 \
             --orientation=portrait \
@@ -226,16 +236,12 @@ jobs:
 
           mkdir -p output
           APK_FILE=$(ls -t *.apk | head -n 1)
+          if [ -z "$APK_FILE" ]; then
+            echo "Error: No APK file generated!"
+            exit 1
+          fi
           mv "$APK_FILE" "output/APK_Runner_v${{ env.APP_VERSION }}.apk"
           ls -lh output/
-
-      - name: Commit updated version.txt
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add version.txt
-          git diff --staged --quiet || git commit -m "Bump version to ${{ env.APP_VERSION }} [skip ci]"
-          git push
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -243,3 +249,15 @@ jobs:
           name: APK_Runner_v${{ env.APP_VERSION }}
           path: output/*.apk
           retention-days: 30
+
+      - name: Commit updated version.txt
+        continue-on-error: true
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add version.txt
+          git diff --staged --quiet || (
+            git commit -m "Bump version to ${{ env.APP_VERSION }} [skip ci]"
+            git pull --rebase origin main || true
+            git push
+          )
