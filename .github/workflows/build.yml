@@ -1,244 +1,245 @@
-name: Build HC05 CONTROLLER APK
+name: Build APK Runner
+
 on:
-  workflow_dispatch:
   push:
     branches: [ main ]
+    paths-ignore:
+      - 'version.txt'
+  workflow_dispatch:
 
-# Prevent concurrent builds and Git push conflicts
-concurrency:
-  group: apk-build-${{ github.ref }}
-  cancel-in-progress: true
+permissions:
+  contents: write
 
 jobs:
-  build:
+  build-apk:
     runs-on: ubuntu-22.04
-    timeout-minutes: 180
-    permissions:
-      contents: write
 
     steps:
-    - uses: actions/checkout@v4
-      with: { fetch-depth: 0 }
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-    - uses: actions/setup-python@v5
-      with: { python-version: '3.10' }
-    - uses: actions/setup-java@v4
-      with: { distribution: 'temurin', java-version: '17' }
+      - name: Setup Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
 
-    # ============================================================
-    # AUTO VERSIONING: Read, increment, and save version
-    # ============================================================
-    - name: Read and Increment Version
-      id: versioning
-      run: |
-        if [ -f "version.txt" ]; then
-          CURRENT_VERSION=$(cat version.txt | tr -d '[:space:]')
-        else
-          CURRENT_VERSION="1.0"
-        fi
-        echo "CURRENT_VERSION=$CURRENT_VERSION" >> $GITHUB_ENV
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            git zip unzip openjdk-17-jdk autoconf libtool pkg-config \
+            zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake \
+            libffi-dev libssl-dev automake build-essential ccache \
+            libltdl-dev fonts-dejavu-core
 
-        # Increment version for next build (1.0 -> 1.1 ... 1.9 -> 2.0)
-        MAJOR=$(echo $CURRENT_VERSION | cut -d. -f1)
-        MINOR=$(echo $CURRENT_VERSION | cut -d. -f2)
-        MINOR=$((10#$MINOR + 1))
-        if [ "$MINOR" -ge 10 ]; then
-          MAJOR=$((10#$MAJOR + 1))
-          MINOR=0
-        fi
-        NEXT_VERSION="$MAJOR.$MINOR"
-        echo "NEXT_VERSION=$NEXT_VERSION" >> $GITHUB_ENV
+      - name: Setup Android SDK and NDK 25.1
+        run: |
+          mkdir -p $HOME/android-sdk/cmdline-tools
+          cd $HOME/android-sdk/cmdline-tools
+          wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O tools.zip
+          unzip -q tools.zip
+          mv cmdline-tools latest
+          rm tools.zip
 
-        echo "Current Build Version: V$CURRENT_VERSION"
-        echo "Next Build Version will be: V$NEXT_VERSION"
+          export ANDROIDSDK=$HOME/android-sdk
+          export PATH=$ANDROIDSDK/cmdline-tools/latest/bin:$ANDROIDSDK/platform-tools:$PATH
 
-    # Step 1: Force clean runner cache
-    - name: "FORCE CLEAN: Wipe All Runner Cache"
-      run: |
-        echo "Starting Force Clean..."
-        rm -rf .buildozer/ .pytest_cache/ __pycache__/ build_src/
-        rm -rf $HOME/.local/share/python-for-android/
-        rm -rf $HOME/.cache/pip/
-        rm -rf $HOME/.gradle/
-        sudo rm -rf /usr/local/lib/android/sdk/ndk/27* /usr/local/lib/android/sdk/ndk/28* /usr/local/lib/android/sdk/ndk/29*
-        echo "Runner is 100% clean!"
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "ndk;25.1.8937393"
 
-    # Step 2: System dependencies
-    - name: Install system dependencies
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y \
-          git zip unzip autoconf automake libtool pkg-config \
-          zlib1g-dev libffi-dev libssl-dev cmake build-essential \
-          fonts-dejavu-core
+          echo "ANDROIDSDK=$ANDROIDSDK" >> $GITHUB_ENV
+          echo "ANDROID_HOME=$ANDROIDSDK" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$ANDROIDSDK" >> $GITHUB_ENV
+          echo "ANDROIDNDK=$ANDROIDSDK/ndk/25.1.8937393" >> $GITHUB_ENV
+          echo "ANDROIDAPI=34" >> $GITHUB_ENV
+          echo "NDKAPI=24" >> $GITHUB_ENV
+          echo "JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64" >> $GITHUB_ENV
 
-    # Step 3: Fresh setup SDK & NDK 25.1
-    - name: Fresh Setup SDK & NDK 25.1
-      run: |
-        export ANDROID_SDK_ROOT=$HOME/android/sdk
-        echo "ANDROID_SDK_ROOT=$HOME/android/sdk" >> $GITHUB_ENV
+      - name: Install Python build tools
+        run: |
+          python -m pip install --upgrade pip wheel setuptools
+          pip install cython==0.29.36 python-for-android==2024.1.21 pillow
 
-        mkdir -p $ANDROID_SDK_ROOT/cmdline-tools
-        cd $ANDROID_SDK_ROOT/cmdline-tools
-        wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+      - name: Auto-increment version
+        id: version
+        run: |
+          if [ ! -f version.txt ]; then
+            echo "1.0.0" > version.txt
+          fi
+          CURRENT=$(tr -d '[:space:]' < version.txt)
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$CURRENT"
+          MAJOR=${MAJOR:-1}
+          MINOR=${MINOR:-0}
+          PATCH=${PATCH:-0}
+          NEXT="${MAJOR}.${MINOR}.$((PATCH + 1))"
+          echo "$NEXT" > version.txt
+          echo "APP_VERSION=$NEXT" >> $GITHUB_ENV
+          echo "Building version: $NEXT"
 
-        rm -rf latest
-        unzip -q commandlinetools-linux-11076708_latest.zip
-        rm -f commandlinetools-linux-11076708_latest.zip
-        mv cmdline-tools latest
+      - name: Prepare source and generate Cyan Logo (R) & Splash Screen
+        run: |
+          mkdir -p build_src
+          if [ -f "main.py" ]; then
+            cp main.py build_src/main.py
+          elif [ -f "Main.py" ]; then
+            cp Main.py build_src/main.py
+          else
+            echo "Error: main.py not found in repository root!"
+            exit 1
+          fi
 
-        if [ -d "$ANDROID_SDK_ROOT/cmdline-tools/latest/cmdline-tools/bin" ]; then
-          BIN_PATH="$ANDROID_SDK_ROOT/cmdline-tools/latest/cmdline-tools/bin"
-        else
-          BIN_PATH="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin"
-        fi
+          python3 - << 'EOF'
+          import os
+          from PIL import Image, ImageDraw, ImageFont
 
-        echo "$BIN_PATH" >> $GITHUB_PATH
-        echo "$ANDROID_SDK_ROOT/platform-tools" >> $GITHUB_PATH
+          BG = (0, 0, 0)           # Pure Black
+          CYAN = (100, 255, 218)   # Solid Cyan-Mint
 
-        export PATH="$BIN_PATH:$ANDROID_SDK_ROOT/platform-tools:$PATH"
+          def load_font(size):
+              candidates = [
+                  "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                  "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+                  "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
+              ]
+              for path in candidates:
+                  if os.path.exists(path):
+                      return ImageFont.truetype(path, size)
+              return ImageFont.load_default()
 
-        (yes || true) | sdkmanager --licenses
-        sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;25.1.8937393"
+          def draw_r_badge(draw, x0, y0, box_size):
+              """Draw crisp solid cyan rounded outline box with centered bold 'R'."""
+              radius = int(box_size * 0.20)
+              stroke = max(10, int(box_size * 0.045))
+              draw.rounded_rectangle(
+                  [x0, y0, x0 + box_size, y0 + box_size],
+                  radius=radius,
+                  outline=CYAN,
+                  width=stroke,
+              )
 
-    # Step 4: Python packages
-    - name: Fresh Install Python packages
-      run: |
-        python3 -m pip install --upgrade pip setuptools wheel
-        python3 -m pip install --upgrade cython==0.29.33 pillow python-for-android==2024.1.21
+              font_r = load_font(int(box_size * 0.72))
+              bbox = draw.textbbox((0, 0), "R", font=font_r)
+              tw = bbox[2] - bbox[0]
+              th = bbox[3] - bbox[1]
+              tx = x0 + (box_size - tw) / 2 - bbox[0]
+              ty = y0 + (box_size - th) / 2 - bbox[1]
+              draw.text((tx, ty), "R", fill=CYAN, font=font_r)
 
-    # Step 4.2: Auto-generate flat solid Bluetooth logo (icon.png)
-    - name: Auto-Generate Bluetooth Logo (icon.png)
-      run: |
-        python3 - << 'EOF'
-        from PIL import Image, ImageDraw, ImageFont
+          # ----------------------------------------------------------
+          # 1. Main APK Logo (icon.png): 512x512
+          # ----------------------------------------------------------
+          icon_size = 512
+          icon = Image.new("RGB", (icon_size, icon_size), BG)
+          idraw = ImageDraw.Draw(icon)
 
-        # Pure black canvas (512x512) - flat solid colors, no blur or glow
-        size = 512
-        img = Image.new("RGB", (size, size), (0, 0, 0))
-        draw = ImageDraw.Draw(img)
+          pad = 42
+          draw_r_badge(idraw, pad, pad, icon_size - (pad * 2))
 
-        solid_color = (100, 255, 218)  # Crisp solid cyan-mint
+          icon.save("build_src/icon.png", "PNG")
+          print("Generated build_src/icon.png")
 
-        cx, cy = 256, 195
-        bt_points = [
-            (cx - 58, cy - 58),
-            (cx + 62, cy + 58),
-            (cx, cy + 118),
-            (cx, cy - 118),
-            (cx + 62, cy - 58),
-            (cx - 58, cy + 58),
-        ]
+          # ----------------------------------------------------------
+          # 2. Splash Screen (presplash.png): 1080x1920
+          #    Top: Main R Logo | Bottom: Cyan "APK Runner"
+          # ----------------------------------------------------------
+          sw, sh = 1080, 1920
+          splash = Image.new("RGB", (sw, sh), BG)
+          sdraw = ImageDraw.Draw(splash)
 
-        # Draw sharp solid Bluetooth symbol
-        draw.line(bt_points, fill=solid_color, width=16, joint="curve")
+          logo_box = 520
+          gap = 85
+          title_text = "APK Runner"
 
-        # Load bold font for "HC05 CONTROLLER" and auto-fit width
-        font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-        text = "HC05 CONTROLLER"
-        font_size = 42
-        try:
-            while font_size > 16:
-                font = ImageFont.truetype(font_path, font_size)
-                bbox = draw.textbbox((0, 0), text, font=font)
-                if (bbox[2] - bbox[0]) <= 460:
-                    break
-                font_size -= 1
-        except Exception:
-            font = ImageFont.load_default()
-            bbox = draw.textbbox((0, 0), text, font=font)
+          # Auto-fit title width to ~64% of screen width (slightly wider than logo)
+          font_size = 130
+          while font_size > 40:
+              tfont = load_font(font_size)
+              tbbox = sdraw.textbbox((0, 0), title_text, font=tfont)
+              tw = tbbox[2] - tbbox[0]
+              if tw <= sw * 0.64:
+                  break
+              font_size -= 2
 
-        tw = bbox[2] - bbox[0]
-        tx = (size - tw) // 2
-        ty = 370
+          th = tbbox[3] - tbbox[1]
+          total_height = logo_box + gap + th
+          start_y = (sh - total_height) / 2
 
-        # Draw solid text without blur or shadow
-        draw.text((tx, ty), text, font=font, fill=solid_color)
+          # Draw centered R logo
+          logo_x = (sw - logo_box) / 2
+          draw_r_badge(sdraw, logo_x, start_y, logo_box)
 
-        img.save("icon.png", "PNG")
-        print("Sharp solid icon.png generated successfully!")
-        EOF
+          # Draw centered "APK Runner" directly below logo
+          text_x = (sw - tw) / 2 - tbbox[0]
+          text_y = start_y + logo_box + gap - tbbox[1]
+          sdraw.text((text_x, text_y), title_text, fill=CYAN, font=tfont)
 
-    # Step 4.5: Verify syntax & prepare clean source folder
-    - name: Verify source files
-      run: |
-        echo "Files in repo root:"
-        ls -la
-        echo ""
-        [ -f main.py ] && echo "main.py FOUND" || (echo "main.py MISSING" && exit 1)
-        [ -f icon.png ] && echo "icon.png FOUND" || (echo "icon.png MISSING" && exit 1)
+          splash.save("build_src/presplash.png", "PNG")
+          print("Generated build_src/presplash.png")
+          EOF
 
-        # Quick Python syntax check before starting full Android build
-        python3 -m py_compile main.py
-        echo "main.py syntax OK!"
+      - name: Build APK with python-for-android
+        run: |
+          p4a apk \
+            --private build_src \
+            --package=com.gai.apk_runner \
+            --name="APK Runner" \
+            --version=${{ env.APP_VERSION }} \
+            --dist-name=apk_runner \
+            --bootstrap=sdl2 \
+            --requirements=python3,kivy,pyjnius,android,pillow \
+            --arch=arm64-v8a \
+            --sdk-dir=$ANDROIDSDK \
+            --ndk-dir=$ANDROIDNDK \
+            --android-api=34 \
+            --ndk-api=24 \
+            --orientation=portrait \
+            --icon=build_src/icon.png \
+            --presplash=build_src/presplash.png \
+            --presplash-color="#000000" \
+            --permission=INTERNET \
+            --permission=ACCESS_NETWORK_STATE \
+            --permission=ACCESS_WIFI_STATE \
+            --permission=CHANGE_WIFI_STATE \
+            --permission=BLUETOOTH \
+            --permission=BLUETOOTH_ADMIN \
+            --permission=FOREGROUND_SERVICE \
+            --permission=FOREGROUND_SERVICE_DATA_SYNC \
+            --permission=FOREGROUND_SERVICE_CONNECTED_DEVICE \
+            --permission=WAKE_LOCK \
+            --permission=RECEIVE_BOOT_COMPLETED \
+            --permission=ACCESS_FINE_LOCATION \
+            --permission=ACCESS_COARSE_LOCATION \
+            --permission=CAMERA \
+            --permission=RECORD_AUDIO \
+            --permission=READ_EXTERNAL_STORAGE \
+            --permission=WRITE_EXTERNAL_STORAGE \
+            --permission=BODY_SENSORS \
+            --permission=POST_NOTIFICATIONS \
+            --permission=BLUETOOTH_CONNECT \
+            --permission=BLUETOOTH_SCAN \
+            --permission=BLUETOOTH_ADVERTISE \
+            --permission=NEARBY_WIFI_DEVICES
 
-        rm -rf build_src
-        mkdir -p build_src
-        cp main.py icon.png build_src/
+          mkdir -p output
+          APK_FILE=$(ls -t *.apk | head -n 1)
+          mv "$APK_FILE" "output/APK_Runner_v${{ env.APP_VERSION }}.apk"
+          ls -lh output/
 
-    # Step 5: Build HC05 CONTROLLER APK (matches ProControllerApp main.py)
-    - name: Build HC05 CONTROLLER APK
-      run: |
-        export ANDROID_SDK_ROOT=$HOME/android/sdk
-        export ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/25.1.8937393
-        export JAVA_HOME=${JAVA_HOME_17_X64:-$JAVA_HOME}
-        export PATH=$JAVA_HOME/bin:$PATH
+      - name: Commit updated version.txt
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add version.txt
+          git diff --staged --quiet || git commit -m "Bump version to ${{ env.APP_VERSION }} [skip ci]"
+          git push
 
-        python3 -m pythonforandroid.toolchain apk --debug --private ./build_src \
-          --package=com.gai.hc05_controller \
-          --name="HC05 CONTROLLER" \
-          --version=${{ env.CURRENT_VERSION }} \
-          --bootstrap=sdl2 \
-          --dist_name=hc05_controller_dist \
-          --requirements=hostpython3,python3,kivy,pyjnius,android \
-          --orientation=portrait \
-          --permission=BLUETOOTH \
-          --permission=BLUETOOTH_ADMIN \
-          --permission=BLUETOOTH_CONNECT \
-          --permission=BLUETOOTH_SCAN \
-          --permission=ACCESS_FINE_LOCATION \
-          --permission=ACCESS_COARSE_LOCATION \
-          --icon=icon.png \
-          --presplash=icon.png \
-          --presplash-color=#000000 \
-          --arch=arm64-v8a \
-          --android-api=34 \
-          --sdk-dir=$ANDROID_SDK_ROOT \
-          --ndk-dir=$ANDROID_NDK_ROOT
-
-    # Step 6: Copy generated APK to temp
-    - name: Find & Prepare APK
-      run: |
-        NEW_APK=$(find "$GITHUB_WORKSPACE" "$HOME" -type f -name "*.apk" 2>/dev/null | grep -v "/APK/" | grep -v "/gradle/" | xargs -r ls -t 2>/dev/null | head -n 1)
-
-        if [ -n "$NEW_APK" ] && [ -f "$NEW_APK" ]; then
-          echo "APK found: $NEW_APK"
-          cp "$NEW_APK" "/tmp/HC05_CONTROLLER_V${{ env.CURRENT_VERSION }}.apk"
-          echo "Prepared in /tmp/HC05_CONTROLLER_V${{ env.CURRENT_VERSION }}.apk"
-        else
-          echo "APK not generated. Logs:"
-          ls -la
-          exit 1
-        fi
-
-    # Step 7: Conflict-free push to repo (APK + version.txt)
-    - name: Push to Repo
-      run: |
-        git config user.name "github-actions"
-        git config user.email "actions@github.com"
-
-        # Clean build artifacts so rebase never fails on dirty working tree
-        rm -rf build_src __pycache__
-        git checkout -- . || true
-        rm -f icon.png
-
-        git checkout -B main
-        git pull --rebase origin main || true
-
-        mkdir -p APK
-        cp "/tmp/HC05_CONTROLLER_V${{ env.CURRENT_VERSION }}.apk" "APK/HC05_CONTROLLER_V${{ env.CURRENT_VERSION }}.apk"
-        echo "${{ env.NEXT_VERSION }}" > version.txt
-
-        git add APK/ version.txt
-        git commit -m "Add New HC05 CONTROLLER APK V${{ env.CURRENT_VERSION }} [skip ci]"
-        git push origin main || (git pull --rebase origin main && git push origin main)
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: APK_Runner_v${{ env.APP_VERSION }}
+          path: output/*.apk
+          retention-days: 30
