@@ -6,6 +6,7 @@ on:
     paths-ignore:
       - 'version.txt'
       - '*.apk'
+      - 'apk/*.apk'
   workflow_dispatch:
 
 permissions:
@@ -251,20 +252,21 @@ jobs:
           path: output/*.apk
           retention-days: 30
 
-      - name: Replace old APK and push new APK to repo
+      - name: Replace old APK and push new APK to apk folder
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-          # Repo root mathi juni .apk remove karo
-          git rm -f --ignore-unmatch *.apk
-          rm -f *.apk
+          # Repo root ane apk/ folder mathi juni .apk remove karo
+          git rm -f --ignore-unmatch *.apk apk/*.apk
+          rm -f *.apk apk/*.apk
 
-          # Navi APK repo root ma copy karo
-          cp "output/APK_Runner_v${{ env.APP_VERSION }}.apk" "./APK_Runner_v${{ env.APP_VERSION }}.apk"
+          # apk folder ma navi APK copy karo
+          mkdir -p apk
+          cp "output/APK_Runner_v${{ env.APP_VERSION }}.apk" "apk/APK_Runner_v${{ env.APP_VERSION }}.apk"
           rm -rf build_src output
 
-          git add version.txt "APK_Runner_v${{ env.APP_VERSION }}.apk"
-          git commit -m "Add APK_Runner_v${{ env.APP_VERSION }} [skip ci]"
+          git add version.txt "apk/APK_Runner_v${{ env.APP_VERSION }}.apk"
+          git commit -m "Add apk/APK_Runner_v${{ env.APP_VERSION }}.apk [skip ci]"
           git pull --rebase origin "${{ github.ref_name }}"
           git push origin "HEAD:${{ github.ref_name }}"
