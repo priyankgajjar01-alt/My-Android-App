@@ -1,17 +1,28 @@
+from kivy.config import Config
+Config.set('kivy', 'exit_on_escape', '0')
+
 import os
 import sys
+import gc
 import json
 import shutil
 import zipfile
 import datetime
 import threading
 import traceback
+import importlib
 import importlib.util
 
 from kivy.app import App
+from kivy.animation import Animation
+from kivy.base import ExceptionHandler, ExceptionManager
+from kivy.cache import Cache
+from kivy.factory import Factory
+from kivy.lang import Builder
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.label import Label
+from kivy.uix.modalview import ModalView
 from kivy.uix.popup import Popup
 from kivy.uix.progressbar import ProgressBar
 from kivy.uix.behaviors import ButtonBehavior
@@ -26,7 +37,8 @@ from kivy.utils import platform
 if platform == 'android':
     from jnius import autoclass
 
-Window.clearcolor = (0, 0.12, 0.25, 1)
+DEFAULT_BG_COLOR = (0, 0.12, 0.25, 1)
+Window.clearcolor = DEFAULT_BG_COLOR
 
 
 # ================================================================
@@ -57,7 +69,6 @@ if platform == 'android':
     )
 
 
-# INSTALL-TIME permissions (must also be declared in buildozer / p4a build)
 INSTALL_PERMISSIONS = [
     'INTERNET',
     'ACCESS_NETWORK_STATE',
@@ -72,7 +83,6 @@ INSTALL_PERMISSIONS = [
     'RECEIVE_BOOT_COMPLETED',
 ]
 
-# RUNTIME permissions (requested from user at runtime)
 RUNTIME_PERMISSIONS = [
     'ACCESS_FINE_LOCATION',
     'ACCESS_COARSE_LOCATION',
@@ -126,7 +136,6 @@ def _active_runtime_permissions():
 
 
 def request_all(callback=None):
-    """Request all applicable runtime permissions for this Android version."""
     if platform != 'android':
         if callback:
             callback([], [])
@@ -143,7 +152,6 @@ def request_all(callback=None):
 
 
 def has(perm_name):
-    """Example: if permission.has('CAMERA'): ..."""
     if platform != 'android':
         return False
     try:
@@ -153,7 +161,6 @@ def has(perm_name):
 
 
 def check_all():
-    """Debug: returns {'CAMERA': True, 'BLUETOOTH_CONNECT': False, ...}"""
     if platform != 'android':
         return {}
     result = {}
@@ -164,6 +171,28 @@ def check_all():
             result[name] = None
     return result
 '''
+
+
+# ================================================================
+#  CRASH GUARD (keeps APK alive if a running profile throws error)
+# ================================================================
+class _RunnerExceptionHandler(ExceptionHandler):
+    def __init__(self, runner):
+        super().__init__()
+        self.runner = runner
+
+    def handle_exception(self, inst):
+        tb = traceback.format_exc()
+        print("[runner-guard] Caught unhandled exception:\n", tb)
+        if self.runner.current_screen == 'profile':
+            Clock.schedule_once(
+                lambda dt, t=tb: self.runner._handle_profile_crash(t), 0
+            )
+            return ExceptionManager.PASS
+        Clock.schedule_once(
+            lambda dt, err=str(inst): self.runner._msg("App Error", err), 0
+        )
+        return ExceptionManager.PASS
 
 
 # ================================================================
@@ -190,6 +219,18 @@ class RoundButton(ButtonBehavior, Label):
 #  Runner App
 # ================================================================
 class RunnerApp(App):
+    _TRACKED_WINDOW_EVENTS = (
+        'on_keyboard',
+        'on_key_down',
+        'on_key_up',
+        'on_resize',
+        'on_touch_down',
+        'on_touch_move',
+        'on_touch_up',
+        'on_motion',
+        'on_request_close',
+    )
+
     def build(self):
         # ---- Ensure APK data folder & profiles folder exist ----
         os.makedirs(self.user_data_dir, exist_ok=True)
@@ -205,8 +246,25 @@ class RunnerApp(App):
 
         self.original_cwd = os.getcwd()
         self.current_sub_app = None
+        self.current_screen = 'home'
+        self._active_profile_root = None
+        self._handling_crash = False
         self.show_hidden = False
         self._picking_file = False
+
+        # Snapshots for complete profile cache cleanup
+        self._clock_events_before = set()
+        self._builder_files_before = set()
+        self._builder_rules_before = []
+        self._builder_templates_before = {}
+        self._factory_classes_before = {}
+        self._window_observers_before = {}
+        self._softinput_before = ''
+
+        # ---- Install crash guard & System Back handler ----
+        self._exc_handler = _RunnerExceptionHandler(self)
+        ExceptionManager.add_handler(self._exc_handler)
+        Window.bind(on_keyboard=self._on_keyboard)
 
         # ---- Request runtime permissions ----
         def _on_perm_result(perms, grants):
@@ -220,6 +278,66 @@ class RunnerApp(App):
         self.root_layout = BoxLayout(orientation='vertical')
         self.show_home()
         return self.root_layout
+
+    # ================================================================
+    #  LIFECYCLE & ANDROID SYSTEM BACK NAVIGATION
+    # ================================================================
+    def on_pause(self):
+        if self.current_sub_app and hasattr(self.current_sub_app, 'on_pause'):
+            try:
+                self.current_sub_app.on_pause()
+            except Exception:
+                pass
+        return True
+
+    def on_resume(self):
+        if self.current_sub_app and hasattr(self.current_sub_app, 'on_resume'):
+            try:
+                self.current_sub_app.on_resume()
+            except Exception:
+                pass
+
+    def on_stop(self):
+        if self._active_profile_root or self.current_sub_app:
+            self._cleanup_profile(self._active_profile_root)
+
+    def _on_keyboard(self, window, key, scancode=None,
+                     codepoint=None, modifier=None):
+        # 27 = Android System Back button / Back gesture / Esc
+        if key != 27:
+            return False
+
+        # 1. If a profile is running -> complete close + full cache clear -> Home
+        if self.current_screen == 'profile':
+            self.stop_profile(self._active_profile_root)
+            return True
+
+        # 2. If crash traceback screen is open -> Home
+        if self.current_screen == 'error':
+            self.stop_profile(self._active_profile_root)
+            return True
+
+        # 3. If any RunnerApp popup is open -> dismiss if allowed
+        for child in list(Window.children):
+            if isinstance(child, ModalView):
+                if getattr(child, 'auto_dismiss', True):
+                    child.dismiss()
+                return True
+
+        # 4. RunnerApp screen navigation via System Back
+        if self.current_screen == 'remove':
+            self.show_settings()
+            return True
+        if self.current_screen in ('settings', 'options'):
+            self.show_home()
+            return True
+
+        # 5. On Home screen -> exit APK Runner cleanly
+        if self.current_screen == 'home':
+            self.stop()
+            return True
+
+        return False
 
     # ================================================================
     #  PERMISSION MODULE AUTO-CREATOR
@@ -281,7 +399,6 @@ class RunnerApp(App):
             print(f"[settings] save failed: {e}")
 
     def _sync_profiles(self):
-        """Folder <-> setting.json auto-sync."""
         on_disk = set(
             d for d in os.listdir(self.profiles_dir)
             if os.path.isdir(os.path.join(self.profiles_dir, d))
@@ -317,7 +434,8 @@ class RunnerApp(App):
     #  HOME SCREEN
     # ================================================================
     def show_home(self, *args):
-        Window.clearcolor = (0, 0.12, 0.25, 1)
+        self.current_screen = 'home'
+        Window.clearcolor = DEFAULT_BG_COLOR
         self.root_layout.clear_widgets()
         box = BoxLayout(orientation='vertical', padding=dp(16), spacing=dp(12))
 
@@ -427,32 +545,23 @@ class RunnerApp(App):
         self.show_home()
 
     # ================================================================
-    #  SETTINGS SCREEN (Import + Remove)
+    #  SETTINGS SCREEN (Import + Remove; System Back returns Home)
     # ================================================================
     def show_settings(self, *args):
-        Window.clearcolor = (0, 0.12, 0.25, 1)
+        self.current_screen = 'settings'
+        Window.clearcolor = DEFAULT_BG_COLOR
         self.root_layout.clear_widgets()
         box = BoxLayout(orientation='vertical', padding=dp(18), spacing=dp(16))
 
-        # Header
-        h = BoxLayout(size_hint_y=None, height=dp(54), spacing=dp(10))
-        b_back = RoundButton(
-            text="< Back", font_size='15sp', bold=True,
-            size_hint=(None, None), size=(dp(96), dp(46)),
-            pos_hint={'center_y': 0.5},
-            bg_color=(0.45, 0.3, 0.3, 1), radius=dp(14)
+        h_title = Label(
+            text="Settings", font_size='24sp', bold=True,
+            size_hint_y=None, height=dp(52),
+            halign='left', valign='middle'
         )
-        b_back.bind(on_release=self.show_home)
-        h.add_widget(b_back)
-
-        h_title = Label(text="Settings", font_size='22sp', bold=True,
-                        halign='left', valign='middle')
         h_title.bind(size=lambda l, *_: setattr(l, 'text_size',
                                                 (l.width, l.height)))
-        h.add_widget(h_title)
-        box.add_widget(h)
+        box.add_widget(h_title)
 
-        # Import Button
         b_import = RoundButton(
             text="+ Import Profile (.zip / .py)",
             font_size='18sp', bold=True,
@@ -462,7 +571,6 @@ class RunnerApp(App):
         b_import.bind(on_release=self._pick_file)
         box.add_widget(b_import)
 
-        # Remove Button
         b_remove = RoundButton(
             text="Remove Profile",
             font_size='18sp', bold=True,
@@ -472,36 +580,27 @@ class RunnerApp(App):
         b_remove.bind(on_release=self.show_remove_profiles)
         box.add_widget(b_remove)
 
-        # Spacer
         box.add_widget(Label())
         self.root_layout.add_widget(box)
 
     # ================================================================
-    #  REMOVE PROFILES SCREEN (Select from loaded list & remove)
+    #  REMOVE PROFILES SCREEN (System Back returns to Settings)
     # ================================================================
     def show_remove_profiles(self, *args):
         self._sync_profiles()
-        Window.clearcolor = (0, 0.12, 0.25, 1)
+        self.current_screen = 'remove'
+        Window.clearcolor = DEFAULT_BG_COLOR
         self.root_layout.clear_widgets()
         box = BoxLayout(orientation='vertical', padding=dp(16), spacing=dp(12))
 
-        # Header
-        h = BoxLayout(size_hint_y=None, height=dp(54), spacing=dp(10))
-        b_back = RoundButton(
-            text="< Back", font_size='15sp', bold=True,
-            size_hint=(None, None), size=(dp(96), dp(46)),
-            pos_hint={'center_y': 0.5},
-            bg_color=(0.45, 0.3, 0.3, 1), radius=dp(14)
+        h_title = Label(
+            text="Remove Profiles", font_size='22sp', bold=True,
+            size_hint_y=None, height=dp(48),
+            halign='left', valign='middle'
         )
-        b_back.bind(on_release=self.show_settings)
-        h.add_widget(b_back)
-
-        h_title = Label(text="Remove Profiles", font_size='20sp', bold=True,
-                        halign='left', valign='middle')
         h_title.bind(size=lambda l, *_: setattr(l, 'text_size',
                                                 (l.width, l.height)))
-        h.add_widget(h_title)
-        box.add_widget(h)
+        box.add_widget(h_title)
 
         all_profiles = sorted(
             self.settings['profiles'].items(),
@@ -614,7 +713,7 @@ class RunnerApp(App):
         for pname in pnames:
             p_path = os.path.join(self.profiles_dir, pname)
             if os.path.exists(p_path):
-                shutil.rmtree(p_path)
+                shutil.rmtree(p_path, ignore_errors=True)
             if pname in self.settings['profiles']:
                 del self.settings['profiles'][pname]
             if self.settings.get('last_profile') == pname:
@@ -623,30 +722,22 @@ class RunnerApp(App):
         self.show_remove_profiles()
 
     # ================================================================
-    #  PROFILE OPTIONS (rename / hide / pin / background)
+    #  PROFILE OPTIONS (System Back returns Home)
     # ================================================================
     def _profile_options(self, pname):
+        self.current_screen = 'options'
         cfg = self.settings['profiles'].get(pname, {})
         self.root_layout.clear_widgets()
         box = BoxLayout(orientation='vertical', padding=dp(18), spacing=dp(14))
 
-        h = BoxLayout(size_hint_y=None, height=dp(54), spacing=dp(10))
-        b_back = RoundButton(
-            text="< Back",
-            size_hint=(None, None), size=(dp(96), dp(46)),
-            pos_hint={'center_y': 0.5},
-            font_size='15sp', bold=True,
-            bg_color=(0.45, 0.3, 0.3, 1), radius=dp(14)
+        h_title = Label(
+            text="Profile Options", font_size='22sp', bold=True,
+            size_hint_y=None, height=dp(48),
+            halign='left', valign='middle'
         )
-        b_back.bind(on_release=self.show_home)
-        h.add_widget(b_back)
-
-        h_title = Label(text="Profile Options", font_size='20sp', bold=True,
-                        halign='left', valign='middle')
         h_title.bind(size=lambda l, *_: setattr(l, 'text_size',
                                                 (l.width, l.height)))
-        h.add_widget(h_title)
-        box.add_widget(h)
+        box.add_widget(h_title)
 
         lbl_name = Label(text="Display Name", size_hint_y=None, height=dp(28),
                          halign='left', valign='middle')
@@ -795,7 +886,7 @@ class RunnerApp(App):
 
             target = os.path.join(self.profiles_dir, safe)
             if os.path.exists(target):
-                shutil.rmtree(target)
+                shutil.rmtree(target, ignore_errors=True)
             os.makedirs(target, exist_ok=True)
 
             if ext == '.zip':
@@ -857,7 +948,91 @@ class RunnerApp(App):
         threading.Thread(target=worker, daemon=True).start()
 
     # ================================================================
-    #  RUN PROFILE
+    #  STATE SNAPSHOT & COMPLETE CACHE CLEANUP HELPERS
+    # ================================================================
+    def _get_clock_events(self):
+        events = set()
+        try:
+            if hasattr(Clock, 'get_events'):
+                for ev in Clock.get_events():
+                    events.add(ev)
+            elif hasattr(Clock, '_events'):
+                for ev in Clock._events:
+                    events.add(ev)
+        except Exception:
+            pass
+        return events
+
+    def _snapshot_window_observers(self):
+        snap = {}
+        for evt in self._TRACKED_WINDOW_EVENTS:
+            try:
+                snap[evt] = set(Window.get_property_observers(evt))
+            except Exception:
+                snap[evt] = set()
+        return snap
+
+    def _restore_window_observers(self):
+        for evt in self._TRACKED_WINDOW_EVENTS:
+            before = self._window_observers_before.get(evt, set())
+            try:
+                current = list(Window.get_property_observers(evt, args=True))
+                for item in current:
+                    if not isinstance(item, tuple) or len(item) < 4:
+                        continue
+                    func, largs, kwargs, is_ref = item[:4]
+                    if is_ref:
+                        try:
+                            fn = func()
+                        except Exception:
+                            fn = None
+                    else:
+                        fn = func
+                    if fn is None or fn == self._on_keyboard or fn in before:
+                        continue
+                    try:
+                        if largs or kwargs:
+                            Window.funbind(evt, fn, *largs, **kwargs)
+                        else:
+                            Window.unbind(**{evt: fn})
+                    except Exception:
+                        try:
+                            Window.unbind(**{evt: fn})
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+
+        # Ensure RunnerApp System Back handler stays bound at top priority
+        try:
+            Window.unbind(on_keyboard=self._on_keyboard)
+            Window.bind(on_keyboard=self._on_keyboard)
+        except Exception:
+            pass
+
+    def _cancel_widget_animations(self, root_widget):
+        try:
+            for w in root_widget.walk(restrict=True):
+                try:
+                    Animation.cancel_all(w)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    def _clear_pycache(self, root_dir):
+        if not root_dir or not os.path.isdir(root_dir):
+            return
+        for r_dir, dirs, _ in os.walk(root_dir):
+            if '__pycache__' in dirs:
+                shutil.rmtree(
+                    os.path.join(r_dir, '__pycache__'),
+                    ignore_errors=True
+                )
+                dirs.remove('__pycache__')
+
+    # ================================================================
+    #  RUN PROFILE (Full screen, crash-guarded, clean isolation)
     # ================================================================
     def _locate_root(self, base):
         if any(f.endswith('.py') for f in os.listdir(base)):
@@ -870,13 +1045,11 @@ class RunnerApp(App):
         return base
 
     def run_profile(self, profile_path):
-        root = os.path.abspath(self._locate_root(profile_path))
-        os.chdir(root)
-        if root not in sys.path:
-            sys.path.insert(0, root)
-        if self.user_data_dir not in sys.path:
-            sys.path.append(self.user_data_dir)
+        # Clean up any leftover state before starting fresh
+        if self._active_profile_root or self.current_sub_app:
+            self._cleanup_profile(self._active_profile_root)
 
+        root = os.path.abspath(self._locate_root(profile_path))
         main_py = os.path.join(root, "main.py")
         if not os.path.exists(main_py):
             py_files = sorted(f for f in os.listdir(root) if f.endswith('.py'))
@@ -885,103 +1058,282 @@ class RunnerApp(App):
                 return
             main_py = os.path.join(root, py_files[0])
 
+        # Clear stale bytecode before fresh launch
+        self._clear_pycache(root)
+        importlib.invalidate_caches()
+
+        # Take full snapshots so Back completely restores RunnerApp state
+        self._clock_events_before = self._get_clock_events()
+        self._builder_files_before = set(Builder.files)
+        self._builder_rules_before = list(Builder.rules)
+        self._builder_templates_before = dict(Builder.templates)
+        self._factory_classes_before = dict(Factory.classes)
+        self._window_observers_before = self._snapshot_window_observers()
+        self._softinput_before = getattr(Window, 'softinput_mode', '')
+
+        self._active_profile_root = root
+        self._handling_crash = False
+        self.current_screen = 'profile'
+
+        os.chdir(root)
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        if self.user_data_dir not in sys.path:
+            sys.path.append(self.user_data_dir)
+
+        # Full screen for profile (no top exit/back bar)
         self.root_layout.clear_widgets()
 
-        nav = BoxLayout(size_hint_y=None, height=dp(50),
-                        padding=[dp(8), dp(4)], spacing=dp(8))
-        b_exit = RoundButton(
-            text="X Exit", font_size='14sp', bold=True,
-            size_hint=(None, None), size=(dp(90), dp(40)),
-            pos_hint={'center_y': 0.5},
-            bg_color=(0.8, 0.1, 0.1, 1), radius=dp(12)
-        )
-        b_exit.bind(on_release=lambda x: self.stop_profile(root))
-        nav.add_widget(b_exit)
+        # Guard against scripts calling App().run() directly at import time
+        orig_app_run = App.run
+        captured_apps = []
 
-        nav_lbl = Label(text=os.path.basename(profile_path), font_size='15sp',
-                        halign='left', valign='middle')
-        nav_lbl.bind(size=lambda l, *_: setattr(l, 'text_size',
-                                                (l.width, l.height)))
-        nav.add_widget(nav_lbl)
-        self.root_layout.add_widget(nav)
+        def _guarded_run(sub_self, *a, **kw):
+            captured_apps.append(sub_self)
 
+        App.run = _guarded_run
         try:
             spec = importlib.util.spec_from_file_location(
-                "user_dynamic_app", main_py)
+                "user_dynamic_app", main_py
+            )
             mod = importlib.util.module_from_spec(spec)
             sys.modules["user_dynamic_app"] = mod
             spec.loader.exec_module(mod)
 
-            widget = None
-            for name in dir(mod):
-                obj = getattr(mod, name)
-                if (isinstance(obj, type)
-                        and issubclass(obj, App)
-                        and obj is not App
-                        and obj is not RunnerApp):
-                    self.current_sub_app = obj()
-                    App._running_app = self.current_sub_app
-                    widget = self.current_sub_app.build()
-                    self.current_sub_app.root = widget
-                    break
+            sub_app = captured_apps[-1] if captured_apps else None
+            if sub_app is None:
+                for name in dir(mod):
+                    obj = getattr(mod, name)
+                    if (isinstance(obj, type)
+                            and issubclass(obj, App)
+                            and obj is not App
+                            and obj is not RunnerApp):
+                        sub_app = obj()
+                        break
 
-            if widget:
-                self.root_layout.add_widget(widget)
-                pname = os.path.basename(profile_path)
-                self.settings['last_profile'] = pname
-                if pname in self.settings['profiles']:
-                    self.settings['profiles'][pname]['last_run'] = \
-                        datetime.datetime.now().isoformat()
-                self.save_settings()
+            if sub_app is None:
+                self._handle_profile_crash(
+                    "No Kivy App class found in profile."
+                )
+                return
+
+            self.current_sub_app = sub_app
+            App._running_app = sub_app
+
+            # Redirect sub-app stop() so it closes cleanly back to Home
+            sub_app.stop = lambda *a, **kw: Clock.schedule_once(
+                lambda dt: self.stop_profile(root), 0
+            )
+
+            # Auto-load matching .kv file if sub-app relies on it
+            try:
+                sub_app.load_kv(filename=getattr(sub_app, 'kv_file', None))
+            except Exception:
+                pass
+
+            widget = sub_app.build()
+            if widget is None:
+                widget = getattr(sub_app, 'root', None)
             else:
-                App._running_app = self
-                self._err(root, "No Kivy App class found in profile.")
+                sub_app.root = widget
 
+            if widget is None:
+                self._handle_profile_crash(
+                    "Profile App.build() returned no root widget."
+                )
+                return
+
+            self.root_layout.add_widget(widget)
+
+            # Call sub-app on_start() if defined
+            if hasattr(sub_app, 'on_start'):
+                try:
+                    sub_app.on_start()
+                except Exception:
+                    self._handle_profile_crash(traceback.format_exc())
+                    return
+
+            # Re-bind System Back handler so RunnerApp intercepts Back first
+            Window.unbind(on_keyboard=self._on_keyboard)
+            Window.bind(on_keyboard=self._on_keyboard)
+
+            pname = os.path.basename(profile_path)
+            self.settings['last_profile'] = pname
+            if pname in self.settings['profiles']:
+                self.settings['profiles'][pname]['last_run'] = \
+                    datetime.datetime.now().isoformat()
+            self.save_settings()
+
+        except SystemExit:
+            self.stop_profile(root)
         except Exception:
-            App._running_app = self
-            self._err(root, traceback.format_exc())
+            self._handle_profile_crash(traceback.format_exc())
+        finally:
+            App.run = orig_app_run
 
-    def _err(self, p, text):
+    def _handle_profile_crash(self, tb_text):
+        if self._handling_crash:
+            return
+        self._handling_crash = True
+        root = self._active_profile_root
+        self._cleanup_profile(root)
+        self._active_profile_root = root
+        self.current_screen = 'error'
+        Window.clearcolor = DEFAULT_BG_COLOR
         self.root_layout.clear_widgets()
+
         box = BoxLayout(orientation='vertical', padding=dp(15), spacing=dp(10))
-        b = RoundButton(text="< Back to Home",
-                        size_hint=(None, None), size=(dp(180), dp(46)),
-                        pos_hint={'center_x': 0.5}, bold=True,
-                        bg_color=(0.8, 0.2, 0.2, 1), radius=dp(12))
-        b.bind(on_release=lambda x: self.stop_profile(p))
-        box.add_widget(b)
+        hdr = Label(
+            text="Profile Error (Press Back to return Home)",
+            font_size='16sp', bold=True, color=(1, 0.55, 0.55, 1),
+            size_hint_y=None, height=dp(36),
+            halign='left', valign='middle'
+        )
+        hdr.bind(size=lambda l, *_: setattr(l, 'text_size', (l.width, l.height)))
+        box.add_widget(hdr)
 
         scroll = ScrollView()
-        lbl = Label(text=text, size_hint_y=None, color=(1, 0.4, 0.4, 1),
-                    halign='left', valign='top')
+        lbl = Label(
+            text=tb_text, size_hint_y=None, color=(1, 0.4, 0.4, 1),
+            halign='left', valign='top'
+        )
         lbl.bind(width=lambda l, w: setattr(l, 'text_size', (w, None)))
         lbl.bind(texture_size=lambda l, ts: setattr(l, 'height', ts[1]))
         scroll.add_widget(lbl)
         box.add_widget(scroll)
         self.root_layout.add_widget(box)
 
-    def stop_profile(self, profile_path):
-        if self.current_sub_app and hasattr(self.current_sub_app, 'on_stop'):
+    def _cleanup_profile(self, profile_path):
+        # 1. Stop sub-app lifecycle cleanly
+        if self.current_sub_app is not None:
+            if hasattr(self.current_sub_app, 'on_stop'):
+                try:
+                    self.current_sub_app.on_stop()
+                except Exception:
+                    pass
             try:
-                self.current_sub_app.on_stop()
+                self.current_sub_app.root = None
             except Exception:
                 pass
         self.current_sub_app = None
         App._running_app = self
 
-        os.chdir(self.original_cwd)
+        # 2. Cancel all animations & dismiss stray popups opened by profile
+        self._cancel_widget_animations(self.root_layout)
+        for child in list(Window.children):
+            if child is not self.root_layout:
+                if isinstance(child, ModalView):
+                    try:
+                        child.dismiss()
+                    except Exception:
+                        pass
+                try:
+                    Window.remove_widget(child)
+                except Exception:
+                    pass
+        self.root_layout.clear_widgets()
+
+        # 3. Cancel every Clock timer/interval created by the profile
+        for ev in self._get_clock_events():
+            if ev not in self._clock_events_before:
+                try:
+                    ev.cancel()
+                except Exception:
+                    try:
+                        Clock.unschedule(ev)
+                    except Exception:
+                        pass
+
+        # 4. Unbind profile Window listeners & restore Window properties
+        self._restore_window_observers()
+        Window.clearcolor = DEFAULT_BG_COLOR
+        try:
+            Window.softinput_mode = self._softinput_before
+        except Exception:
+            pass
+
+        # 5. Restore working directory & unload profile Python modules
+        try:
+            os.chdir(self.original_cwd)
+        except Exception:
+            pass
+
         sys.modules.pop("user_dynamic_app", None)
 
         if profile_path:
             abs_root = os.path.abspath(profile_path)
+
             for m in list(sys.modules.keys()):
                 mod = sys.modules.get(m)
                 f = getattr(mod, '__file__', '') or ''
-                if f and os.path.abspath(f).startswith(abs_root):
-                    sys.modules.pop(m, None)
-            if abs_root in sys.path:
+                if f:
+                    try:
+                        if os.path.abspath(f).startswith(abs_root):
+                            sys.modules.pop(m, None)
+                    except Exception:
+                        pass
+
+            while abs_root in sys.path:
                 sys.path.remove(abs_root)
 
+            # 6. Unload profile .kv files, load_string rules & match cache
+            for kv_file in list(Builder.files):
+                try:
+                    if (kv_file not in self._builder_files_before
+                            or os.path.abspath(kv_file).startswith(abs_root)):
+                        Builder.unload_file(kv_file)
+                except Exception:
+                    pass
+
+            if os.path.isdir(abs_root):
+                for r_dir, _, files in os.walk(abs_root):
+                    for fname in files:
+                        if fname.endswith('.kv'):
+                            try:
+                                Builder.unload_file(os.path.join(r_dir, fname))
+                            except Exception:
+                                pass
+
+            if self._builder_rules_before:
+                Builder.rules[:] = self._builder_rules_before
+            else:
+                Builder.rules.clear()
+
+            if self._builder_templates_before is not None:
+                Builder.templates.clear()
+                Builder.templates.update(self._builder_templates_before)
+
+            if hasattr(Builder, '_match_cache'):
+                Builder._match_cache.clear()
+
+            # 7. Clear profile __pycache__ bytecode cache
+            self._clear_pycache(abs_root)
+
+        # 8. Unregister custom Factory widget classes added by profile
+        if self._factory_classes_before:
+            for cls_name in list(Factory.classes.keys()):
+                if cls_name not in self._factory_classes_before:
+                    try:
+                        Factory.unregister(cls_name)
+                    except Exception:
+                        Factory.classes.pop(cls_name, None)
+                elif Factory.classes[cls_name] != self._factory_classes_before[cls_name]:
+                    Factory.classes[cls_name] = self._factory_classes_before[cls_name]
+
+        # 9. Clear Kivy image/texture/loader caches & force GC
+        for cat in ('kv.image', 'kv.texture', 'kv.loader', 'kv.atlas'):
+            try:
+                Cache.remove(cat)
+            except Exception:
+                pass
+
+        importlib.invalidate_caches()
+        self._active_profile_root = None
+        self._handling_crash = False
+        gc.collect()
+
+    def stop_profile(self, profile_path):
+        self._cleanup_profile(profile_path)
         self.show_home()
 
     # ================================================================
