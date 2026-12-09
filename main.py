@@ -52,9 +52,9 @@ DEFAULT_SETTINGS = {
     "profiles": {},
 }
 
-PERMISSION_MODULE_VERSION = "# PERMISSION_MODULE_VERSION: 2"
+PERMISSION_MODULE_VERSION = "# PERMISSION_MODULE_VERSION: 3"
 
-PERMISSION_MODULE_CODE = r'''# PERMISSION_MODULE_VERSION: 2
+PERMISSION_MODULE_CODE = r'''# PERMISSION_MODULE_VERSION: 3
 """
 permission.py -- APK Runner's single source of truth for ALL permissions.
 Auto-created by main.py inside user_data_dir so runner & sub-apps can import it.
@@ -81,6 +81,7 @@ INSTALL_PERMISSIONS = [
     'FOREGROUND_SERVICE_CONNECTED_DEVICE',
     'WAKE_LOCK',
     'RECEIVE_BOOT_COMPLETED',
+    'MANAGE_EXTERNAL_STORAGE',
 ]
 
 RUNTIME_PERMISSIONS = [
@@ -90,6 +91,9 @@ RUNTIME_PERMISSIONS = [
     'RECORD_AUDIO',
     'READ_EXTERNAL_STORAGE',
     'WRITE_EXTERNAL_STORAGE',
+    'READ_MEDIA_IMAGES',
+    'READ_MEDIA_VIDEO',
+    'READ_MEDIA_AUDIO',
     'BODY_SENSORS',
     'POST_NOTIFICATIONS',
     'BLUETOOTH_CONNECT',
@@ -122,7 +126,8 @@ def _active_runtime_permissions():
         if name in ('BLUETOOTH_CONNECT', 'BLUETOOTH_SCAN', 'BLUETOOTH_ADVERTISE'):
             if sdk < 31:
                 continue
-        elif name in ('POST_NOTIFICATIONS', 'NEARBY_WIFI_DEVICES'):
+        elif name in ('POST_NOTIFICATIONS', 'NEARBY_WIFI_DEVICES',
+                      'READ_MEDIA_IMAGES', 'READ_MEDIA_VIDEO', 'READ_MEDIA_AUDIO'):
             if sdk < 33:
                 continue
         elif name == 'READ_EXTERNAL_STORAGE':
@@ -133,6 +138,50 @@ def _active_runtime_permissions():
                 continue
         active.append(name)
     return active
+
+
+def has_all_files_access():
+    """Check Android 11+ (API 30+) MANAGE_EXTERNAL_STORAGE status."""
+    if platform != 'android':
+        return True
+    sdk = _sdk_int()
+    if sdk < 30:
+        return has('WRITE_EXTERNAL_STORAGE')
+    try:
+        Environment = autoclass('android.os.Environment')
+        return bool(Environment.isExternalStorageManager())
+    except Exception as e:
+        print(f"[permission] isExternalStorageManager check failed: {e}")
+        return False
+
+
+def request_all_files_access():
+    """Open Android System Settings page to grant All Files Access."""
+    if platform != 'android':
+        return
+    sdk = _sdk_int()
+    if sdk < 30:
+        request_all()
+        return
+    try:
+        PythonActivity = autoclass('org.kivy.android.PythonActivity')
+        Intent = autoclass('android.content.Intent')
+        Settings = autoclass('android.provider.Settings')
+        Uri = autoclass('android.net.Uri')
+
+        activity = PythonActivity.mActivity
+        pkg_uri = Uri.parse("package:" + activity.getPackageName())
+        try:
+            intent = Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                pkg_uri
+            )
+            activity.startActivity(intent)
+        except Exception:
+            intent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+            activity.startActivity(intent)
+    except Exception as e:
+        print(f"[permission] open all files access failed: {e}")
 
 
 def request_all(callback=None):
@@ -152,6 +201,8 @@ def request_all(callback=None):
 
 
 def has(perm_name):
+    if perm_name == 'MANAGE_EXTERNAL_STORAGE':
+        return has_all_files_access()
     if platform != 'android':
         return False
     try:
@@ -163,7 +214,7 @@ def has(perm_name):
 def check_all():
     if platform != 'android':
         return {}
-    result = {}
+    result = {'MANAGE_EXTERNAL_STORAGE': has_all_files_access()}
     for name in _active_runtime_permissions():
         try:
             result[name] = bool(check_permission(_resolve_perm(name)))
@@ -266,18 +317,32 @@ class RunnerApp(App):
         ExceptionManager.add_handler(self._exc_handler)
         Window.bind(on_keyboard=self._on_keyboard)
 
-        # ---- Request runtime permissions ----
+        # ---- Request runtime permissions + All Files Access prompt ----
         def _on_perm_result(perms, grants):
             if self.settings.get('first_run'):
                 print("[runner] Granted:", self.permission.check_all())
                 self.settings['first_run'] = False
                 self.save_settings()
+            if not self.permission.has_all_files_access():
+                Clock.schedule_once(lambda dt: self._prompt_all_files_access(), 0.3)
 
         self.permission.request_all(callback=_on_perm_result)
 
         self.root_layout = BoxLayout(orientation='vertical')
         self.show_home()
         return self.root_layout
+
+    def _prompt_all_files_access(self):
+        if self.permission.has_all_files_access():
+            return
+        self._msg(
+            "All Files Access",
+            "Storage ma badhi files access karva mate 'All files access' ON karo.",
+            [
+                ("Later", None),
+                ("Allow Now", lambda: self.permission.request_all_files_access()),
+            ]
+        )
 
     # ================================================================
     #  NAME & ENTRY-FILE HELPERS
@@ -328,11 +393,6 @@ class RunnerApp(App):
                     found = True
         except Exception:
             pass
-        if found:
-            try:
-                Window.release_all_keyboards()
-            except Exception:
-                pass
         return found
 
     # ================================================================
@@ -352,6 +412,9 @@ class RunnerApp(App):
                 self.current_sub_app.on_resume()
             except Exception:
                 pass
+        elif self.current_screen == 'settings':
+            # Refresh All Files Access status when returning from Android Settings
+            Clock.schedule_once(lambda dt: self.show_settings(), 0.1)
 
     def on_stop(self):
         if self._active_profile_root or self.current_sub_app:
@@ -373,7 +436,7 @@ class RunnerApp(App):
             self.stop_profile(self._active_profile_root)
             return True
 
-        # 3. If keyboard is open in TextInput (e.g. Display Name), close keyboard first
+        # 3. If keyboard is open in TextInput, unfocus first
         if self._dismiss_focused_input():
             return True
 
@@ -490,7 +553,6 @@ class RunnerApp(App):
             del self.settings['profiles'][gone]
             changed = True
 
-        # Ensure existing entries have valid entry_file metadata
         for pname, cfg in self.settings['profiles'].items():
             if not cfg.get('entry_file'):
                 p_root = self._locate_root(
@@ -510,10 +572,6 @@ class RunnerApp(App):
     def show_home(self, *args):
         self.current_screen = 'home'
         Window.clearcolor = DEFAULT_BG_COLOR
-        try:
-            Window.softinput_mode = ''
-        except Exception:
-            pass
         self.root_layout.clear_widgets()
         box = BoxLayout(orientation='vertical', padding=dp(16), spacing=dp(12))
 
@@ -623,7 +681,7 @@ class RunnerApp(App):
         self.show_home()
 
     # ================================================================
-    #  SETTINGS SCREEN (Import + Remove; System Back returns Home)
+    #  SETTINGS SCREEN (Import + Remove + All Files Access)
     # ================================================================
     def show_settings(self, *args):
         self.current_screen = 'settings'
@@ -657,6 +715,22 @@ class RunnerApp(App):
         )
         b_remove.bind(on_release=self.show_remove_profiles)
         box.add_widget(b_remove)
+
+        has_all = self.permission.has_all_files_access()
+        perm_txt = (
+            "All Files Access: GRANTED"
+            if has_all else
+            "All Files Access: TAP TO ALLOW"
+        )
+        perm_bg = (0.15, 0.6, 0.3, 1) if has_all else (0.85, 0.5, 0.1, 1)
+        b_perm = RoundButton(
+            text=perm_txt,
+            font_size='16sp', bold=True,
+            size_hint_y=None, height=dp(62),
+            bg_color=perm_bg, radius=dp(16)
+        )
+        b_perm.bind(on_release=lambda *a: self.permission.request_all_files_access())
+        box.add_widget(b_perm)
 
         box.add_widget(Label())
         self.root_layout.add_widget(box)
@@ -800,33 +874,21 @@ class RunnerApp(App):
         self.show_remove_profiles()
 
     # ================================================================
-    #  PROFILE OPTIONS (Renames Display Name + Folder + main.py)
+    #  PROFILE OPTIONS (Repeatable Rename: Folder + entry .py)
     # ================================================================
     def _profile_options(self, pname):
         self.current_screen = 'options'
-        try:
-            Window.softinput_mode = 'below_target'
-        except Exception:
-            pass
-
         cfg = dict(self.settings['profiles'].get(pname, {}))
         p_dir = os.path.join(self.profiles_dir, pname)
         p_root = self._locate_root(p_dir)
         cur_entry = self._find_entry_file(p_root, cfg=cfg, pname=pname) or "main.py"
 
         self.root_layout.clear_widgets()
-        scroll = ScrollView()
-        box = BoxLayout(
-            orientation='vertical',
-            padding=dp(18),
-            spacing=dp(14),
-            size_hint_y=None
-        )
-        box.bind(minimum_height=box.setter('height'))
+        box = BoxLayout(orientation='vertical', padding=dp(18), spacing=dp(12))
 
         h_title = Label(
             text="Profile Options", font_size='22sp', bold=True,
-            size_hint_y=None, height=dp(48),
+            size_hint_y=None, height=dp(44),
             halign='left', valign='middle'
         )
         h_title.bind(size=lambda l, *_: setattr(l, 'text_size',
@@ -843,29 +905,38 @@ class RunnerApp(App):
                                                  (l.width, l.height)))
         box.add_widget(lbl_info)
 
-        lbl_name = Label(text="Display Name", size_hint_y=None, height=dp(28),
+        lbl_name = Label(text="Display Name", size_hint_y=None, height=dp(26),
                          halign='left', valign='middle')
         lbl_name.bind(size=lambda l, *_: setattr(l, 'text_size',
                                                  (l.width, l.height)))
         box.add_widget(lbl_name)
 
+        # Input row with quick Clear button so user can type fresh name easily
+        name_row = BoxLayout(size_hint_y=None, height=dp(50), spacing=dp(8))
         ti_name = TextInput(
             text=cfg.get('display_name', pname),
             multiline=False,
             write_tab=False,
             font_size='16sp',
             padding=[dp(12), dp(12), dp(12), dp(12)],
-            size_hint_y=None,
-            height=dp(50)
         )
-        ti_name.bind(on_text_validate=lambda *a: (
-            setattr(ti_name, 'focus', False),
-            Window.release_all_keyboards()
+        ti_name.bind(on_text_validate=lambda *a: setattr(ti_name, 'focus', False))
+        name_row.add_widget(ti_name)
+
+        b_clear = RoundButton(
+            text="X", font_size='16sp', bold=True,
+            size_hint=(None, None), size=(dp(48), dp(50)),
+            bg_color=(0.45, 0.3, 0.35, 1), radius=dp(12)
+        )
+        b_clear.bind(on_release=lambda *a: (
+            setattr(ti_name, 'text', ''),
+            setattr(ti_name, 'focus', True)
         ))
-        box.add_widget(ti_name)
+        name_row.add_widget(b_clear)
+        box.add_widget(name_row)
 
         def make_toggle(label_txt, key, default=False):
-            row = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(10))
+            row = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(10))
             lbl = Label(text=label_txt, halign='left', valign='middle')
             lbl.bind(size=lambda l, *_: setattr(l, 'text_size',
                                                 (l.width, l.height)))
@@ -885,70 +956,63 @@ class RunnerApp(App):
         row_bg, sw_bg = make_toggle("Run in Background", 'background', False)
         box.add_widget(row_bg)
 
-        def save(*args):
-            ti_name.focus = False
-            try:
-                Window.release_all_keyboards()
-            except Exception:
-                pass
+        saving_flag = [False]
 
+        def _commit_save(captured_text, vis_val, pin_val, bg_val):
             old_display = cfg.get('display_name', pname)
-            new_display = ti_name.text.strip() or old_display
+            new_display = (captured_text or "").strip() or old_display
             target_pname = pname
 
             cfg['display_name'] = new_display
-            cfg['visible'] = sw_vis.active
-            cfg['pinned'] = sw_pin.active
-            cfg['background'] = sw_bg.active
+            cfg['visible'] = vis_val
+            cfg['pinned'] = pin_val
+            cfg['background'] = bg_val
 
-            # If display name changed -> rename profile folder & entry .py file
-            if new_display != old_display:
-                safe_new = self._sanitize_name(new_display)
-                if safe_new:
-                    new_pname = self._unique_profile_name(
-                        safe_new, exclude=pname
-                    )
-                    old_dir = os.path.join(self.profiles_dir, pname)
-                    new_dir = os.path.join(self.profiles_dir, new_pname)
+            safe_new = self._sanitize_name(new_display)
+            if safe_new and (new_display != old_display or safe_new != pname):
+                new_pname = self._unique_profile_name(
+                    safe_new, exclude=pname
+                )
+                old_dir = os.path.join(self.profiles_dir, pname)
+                new_dir = os.path.join(self.profiles_dir, new_pname)
 
-                    # 1. Rename profile folder
-                    if new_pname != pname and os.path.isdir(old_dir):
-                        try:
-                            os.rename(old_dir, new_dir)
-                            target_pname = new_pname
-                        except Exception as e:
-                            print(f"[rename] folder rename failed: {e}")
-                            target_pname = pname
-                            new_dir = old_dir
-                    else:
+                # 1. Rename profile folder
+                if new_pname != pname and os.path.isdir(old_dir):
+                    try:
+                        os.rename(old_dir, new_dir)
+                        target_pname = new_pname
+                    except Exception as e:
+                        print(f"[rename] folder rename failed: {e}")
+                        target_pname = pname
                         new_dir = old_dir
+                else:
+                    new_dir = old_dir
 
-                    # 2. Rename main.py (or current entry .py) to <new_name>.py
-                    new_root = self._locate_root(new_dir)
-                    old_entry = self._find_entry_file(
-                        new_root, cfg=cfg, pname=pname
-                    )
-                    if old_entry:
-                        new_entry = f"{safe_new}.py"
-                        old_py = os.path.join(new_root, old_entry)
-                        new_py = os.path.join(new_root, new_entry)
-                        if old_py != new_py:
-                            if os.path.exists(new_py):
-                                new_entry = f"{target_pname}.py"
-                                new_py = os.path.join(new_root, new_entry)
-                            if old_py != new_py and not os.path.exists(new_py):
-                                try:
-                                    os.rename(old_py, new_py)
-                                    cfg['entry_file'] = new_entry
-                                except Exception as e:
-                                    print(f"[rename] py rename failed: {e}")
-                                    cfg['entry_file'] = old_entry
-                            else:
+                # 2. Rename entry .py file to match new display name
+                new_root = self._locate_root(new_dir)
+                old_entry = self._find_entry_file(
+                    new_root, cfg=cfg, pname=pname
+                )
+                if old_entry:
+                    new_entry = f"{safe_new}.py"
+                    old_py = os.path.join(new_root, old_entry)
+                    new_py = os.path.join(new_root, new_entry)
+                    if old_py != new_py:
+                        if os.path.exists(new_py):
+                            new_entry = f"{target_pname}.py"
+                            new_py = os.path.join(new_root, new_entry)
+                        if old_py != new_py and not os.path.exists(new_py):
+                            try:
+                                os.rename(old_py, new_py)
+                                cfg['entry_file'] = new_entry
+                            except Exception as e:
+                                print(f"[rename] py rename failed: {e}")
                                 cfg['entry_file'] = old_entry
                         else:
                             cfg['entry_file'] = old_entry
+                    else:
+                        cfg['entry_file'] = old_entry
 
-            # Update settings dictionary cleanly
             if target_pname != pname:
                 self.settings['profiles'].pop(pname, None)
                 if self.settings.get('last_profile') == pname:
@@ -958,6 +1022,21 @@ class RunnerApp(App):
             self.save_settings()
             self.show_home()
 
+        def save(*args):
+            if saving_flag[0]:
+                return
+            saving_flag[0] = True
+            captured_text = ti_name.text
+            vis_val = sw_vis.active
+            pin_val = sw_pin.active
+            bg_val = sw_bg.active
+            # Unfocus TextInput first so Android IME closes cleanly before widget removal
+            ti_name.focus = False
+            Clock.schedule_once(
+                lambda dt: _commit_save(captured_text, vis_val, pin_val, bg_val),
+                0.06
+            )
+
         b_save = RoundButton(text="Save",
                              size_hint_y=None, height=dp(56),
                              font_size='16sp', bold=True,
@@ -965,8 +1044,8 @@ class RunnerApp(App):
         b_save.bind(on_release=save)
         box.add_widget(b_save)
 
-        scroll.add_widget(box)
-        self.root_layout.add_widget(scroll)
+        box.add_widget(Label())
+        self.root_layout.add_widget(box)
 
     # ================================================================
     #  IMPORT FLOW (Never overwrites existing profiles)
@@ -1058,7 +1137,6 @@ class RunnerApp(App):
                     self._msg("Corrupt ZIP", str(e))
                     return
 
-            # Always create a unique profile folder (never overwrite existing)
             raw_base = self._sanitize_name(base) or (
                 "app_" + str(len(self.settings['profiles']) + 1)
             )
@@ -1183,7 +1261,6 @@ class RunnerApp(App):
             except Exception:
                 pass
 
-        # Ensure RunnerApp System Back handler stays bound at top priority
         try:
             Window.unbind(on_keyboard=self._on_keyboard)
             Window.bind(on_keyboard=self._on_keyboard)
@@ -1227,7 +1304,6 @@ class RunnerApp(App):
         return base
 
     def run_profile(self, profile_path):
-        # Clean up any leftover state before starting fresh
         if self._active_profile_root or self.current_sub_app:
             self._cleanup_profile(self._active_profile_root)
 
@@ -1241,11 +1317,9 @@ class RunnerApp(App):
             return
         main_py = os.path.join(root, entry_name)
 
-        # Clear stale bytecode before fresh launch
         self._clear_pycache(root)
         importlib.invalidate_caches()
 
-        # Take full snapshots so Back completely restores RunnerApp state
         self._clock_events_before = self._get_clock_events()
         self._builder_files_before = set(Builder.files)
         self._builder_rules_before = list(Builder.rules)
@@ -1264,10 +1338,8 @@ class RunnerApp(App):
         if self.user_data_dir not in sys.path:
             sys.path.append(self.user_data_dir)
 
-        # Full screen for profile (no top exit/back bar)
         self.root_layout.clear_widgets()
 
-        # Guard against scripts calling App().run() directly at import time
         orig_app_run = App.run
         captured_apps = []
 
@@ -1303,12 +1375,10 @@ class RunnerApp(App):
             self.current_sub_app = sub_app
             App._running_app = sub_app
 
-            # Redirect sub-app stop() so it closes cleanly back to Home
             sub_app.stop = lambda *a, **kw: Clock.schedule_once(
                 lambda dt: self.stop_profile(root), 0
             )
 
-            # Auto-load matching .kv file if sub-app relies on it
             try:
                 sub_app.load_kv(filename=getattr(sub_app, 'kv_file', None))
             except Exception:
@@ -1328,7 +1398,6 @@ class RunnerApp(App):
 
             self.root_layout.add_widget(widget)
 
-            # Call sub-app on_start() if defined
             if hasattr(sub_app, 'on_start'):
                 try:
                     sub_app.on_start()
@@ -1336,7 +1405,6 @@ class RunnerApp(App):
                     self._handle_profile_crash(traceback.format_exc())
                     return
 
-            # Re-bind System Back handler so RunnerApp intercepts Back first
             Window.unbind(on_keyboard=self._on_keyboard)
             Window.bind(on_keyboard=self._on_keyboard)
 
@@ -1386,7 +1454,6 @@ class RunnerApp(App):
         self.root_layout.add_widget(box)
 
     def _cleanup_profile(self, profile_path):
-        # 1. Stop sub-app lifecycle cleanly
         if self.current_sub_app is not None:
             if hasattr(self.current_sub_app, 'on_stop'):
                 try:
@@ -1400,7 +1467,6 @@ class RunnerApp(App):
         self.current_sub_app = None
         App._running_app = self
 
-        # 2. Cancel all animations & dismiss stray popups opened by profile
         self._cancel_widget_animations(self.root_layout)
         for child in list(Window.children):
             if child is not self.root_layout:
@@ -1415,7 +1481,6 @@ class RunnerApp(App):
                     pass
         self.root_layout.clear_widgets()
 
-        # 3. Cancel every Clock timer/interval created by the profile
         for ev in self._get_clock_events():
             if ev not in self._clock_events_before:
                 try:
@@ -1426,7 +1491,6 @@ class RunnerApp(App):
                     except Exception:
                         pass
 
-        # 4. Unbind profile Window listeners & restore Window properties
         self._restore_window_observers()
         Window.clearcolor = DEFAULT_BG_COLOR
         try:
@@ -1434,7 +1498,6 @@ class RunnerApp(App):
         except Exception:
             pass
 
-        # 5. Restore working directory & unload profile Python modules
         try:
             os.chdir(self.original_cwd)
         except Exception:
@@ -1458,7 +1521,6 @@ class RunnerApp(App):
             while abs_root in sys.path:
                 sys.path.remove(abs_root)
 
-            # 6. Unload profile .kv files, load_string rules & match cache
             for kv_file in list(Builder.files):
                 try:
                     if (kv_file not in self._builder_files_before
@@ -1488,10 +1550,8 @@ class RunnerApp(App):
             if hasattr(Builder, '_match_cache'):
                 Builder._match_cache.clear()
 
-            # 7. Clear profile __pycache__ bytecode cache
             self._clear_pycache(abs_root)
 
-        # 8. Unregister custom Factory widget classes added by profile
         if self._factory_classes_before:
             for cls_name in list(Factory.classes.keys()):
                 if cls_name not in self._factory_classes_before:
@@ -1502,7 +1562,6 @@ class RunnerApp(App):
                 elif Factory.classes[cls_name] != self._factory_classes_before[cls_name]:
                     Factory.classes[cls_name] = self._factory_classes_before[cls_name]
 
-        # 9. Clear Kivy image/texture/loader caches & force GC
         for cat in ('kv.image', 'kv.texture', 'kv.loader', 'kv.atlas'):
             try:
                 Cache.remove(cat)
@@ -1548,4 +1607,3 @@ class RunnerApp(App):
 
 if __name__ == '__main__':
     RunnerApp().run()
-
