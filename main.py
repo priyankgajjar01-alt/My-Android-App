@@ -280,6 +280,62 @@ class RunnerApp(App):
         return self.root_layout
 
     # ================================================================
+    #  NAME & ENTRY-FILE HELPERS
+    # ================================================================
+    def _sanitize_name(self, name):
+        cleaned = "".join(
+            c if (c.isalnum() or c in '_-') else '_'
+            for c in (name or "").strip()
+        )
+        while '__' in cleaned:
+            cleaned = cleaned.replace('__', '_')
+        return cleaned.strip('_-')
+
+    def _unique_profile_name(self, base_name, exclude=None):
+        base = self._sanitize_name(base_name) or "app"
+        candidate = base
+        idx = 2
+        while (candidate != exclude and (
+            candidate in self.settings['profiles']
+            or os.path.exists(os.path.join(self.profiles_dir, candidate))
+        )):
+            candidate = f"{base}_{idx}"
+            idx += 1
+        return candidate
+
+    def _find_entry_file(self, root, cfg=None, pname=None):
+        if not root or not os.path.isdir(root):
+            return None
+        if cfg and cfg.get('entry_file'):
+            ef = cfg['entry_file']
+            if os.path.isfile(os.path.join(root, ef)):
+                return ef
+        if os.path.isfile(os.path.join(root, "main.py")):
+            return "main.py"
+        if pname:
+            cand = f"{pname}.py"
+            if os.path.isfile(os.path.join(root, cand)):
+                return cand
+        py_files = sorted(f for f in os.listdir(root) if f.endswith('.py'))
+        return py_files[0] if py_files else None
+
+    def _dismiss_focused_input(self):
+        found = False
+        try:
+            for w in self.root_layout.walk(restrict=True):
+                if isinstance(w, TextInput) and w.focus:
+                    w.focus = False
+                    found = True
+        except Exception:
+            pass
+        if found:
+            try:
+                Window.release_all_keyboards()
+            except Exception:
+                pass
+        return found
+
+    # ================================================================
     #  LIFECYCLE & ANDROID SYSTEM BACK NAVIGATION
     # ================================================================
     def on_pause(self):
@@ -317,14 +373,18 @@ class RunnerApp(App):
             self.stop_profile(self._active_profile_root)
             return True
 
-        # 3. If any RunnerApp popup is open -> dismiss if allowed
+        # 3. If keyboard is open in TextInput (e.g. Display Name), close keyboard first
+        if self._dismiss_focused_input():
+            return True
+
+        # 4. If any RunnerApp popup is open -> dismiss if allowed
         for child in list(Window.children):
             if isinstance(child, ModalView):
                 if getattr(child, 'auto_dismiss', True):
                     child.dismiss()
                 return True
 
-        # 4. RunnerApp screen navigation via System Back
+        # 5. RunnerApp screen navigation via System Back
         if self.current_screen == 'remove':
             self.show_settings()
             return True
@@ -332,7 +392,7 @@ class RunnerApp(App):
             self.show_home()
             return True
 
-        # 5. On Home screen -> exit APK Runner cleanly
+        # 6. On Home screen -> exit APK Runner cleanly
         if self.current_screen == 'home':
             self.stop()
             return True
@@ -412,8 +472,11 @@ class RunnerApp(App):
                  for p in self.settings['profiles'].values()],
                 default=-1
             )
+            p_root = self._locate_root(os.path.join(self.profiles_dir, new))
+            entry = self._find_entry_file(p_root, pname=new)
             self.settings['profiles'][new] = {
                 "display_name": new.replace('_', ' ').title(),
+                "entry_file": entry,
                 "order": max_order + 1,
                 "visible": True,
                 "pinned": False,
@@ -427,6 +490,17 @@ class RunnerApp(App):
             del self.settings['profiles'][gone]
             changed = True
 
+        # Ensure existing entries have valid entry_file metadata
+        for pname, cfg in self.settings['profiles'].items():
+            if not cfg.get('entry_file'):
+                p_root = self._locate_root(
+                    os.path.join(self.profiles_dir, pname)
+                )
+                entry = self._find_entry_file(p_root, cfg=cfg, pname=pname)
+                if entry:
+                    cfg['entry_file'] = entry
+                    changed = True
+
         if changed:
             self.save_settings()
 
@@ -436,6 +510,10 @@ class RunnerApp(App):
     def show_home(self, *args):
         self.current_screen = 'home'
         Window.clearcolor = DEFAULT_BG_COLOR
+        try:
+            Window.softinput_mode = ''
+        except Exception:
+            pass
         self.root_layout.clear_widgets()
         box = BoxLayout(orientation='vertical', padding=dp(16), spacing=dp(12))
 
@@ -722,13 +800,29 @@ class RunnerApp(App):
         self.show_remove_profiles()
 
     # ================================================================
-    #  PROFILE OPTIONS (System Back returns Home)
+    #  PROFILE OPTIONS (Renames Display Name + Folder + main.py)
     # ================================================================
     def _profile_options(self, pname):
         self.current_screen = 'options'
-        cfg = self.settings['profiles'].get(pname, {})
+        try:
+            Window.softinput_mode = 'below_target'
+        except Exception:
+            pass
+
+        cfg = dict(self.settings['profiles'].get(pname, {}))
+        p_dir = os.path.join(self.profiles_dir, pname)
+        p_root = self._locate_root(p_dir)
+        cur_entry = self._find_entry_file(p_root, cfg=cfg, pname=pname) or "main.py"
+
         self.root_layout.clear_widgets()
-        box = BoxLayout(orientation='vertical', padding=dp(18), spacing=dp(14))
+        scroll = ScrollView()
+        box = BoxLayout(
+            orientation='vertical',
+            padding=dp(18),
+            spacing=dp(14),
+            size_hint_y=None
+        )
+        box.bind(minimum_height=box.setter('height'))
 
         h_title = Label(
             text="Profile Options", font_size='22sp', bold=True,
@@ -739,14 +833,35 @@ class RunnerApp(App):
                                                 (l.width, l.height)))
         box.add_widget(h_title)
 
+        lbl_info = Label(
+            text=f"Folder: {pname}   |   File: {cur_entry}",
+            font_size='12sp', color=(0.65, 0.85, 0.95, 1),
+            size_hint_y=None, height=dp(24),
+            halign='left', valign='middle'
+        )
+        lbl_info.bind(size=lambda l, *_: setattr(l, 'text_size',
+                                                 (l.width, l.height)))
+        box.add_widget(lbl_info)
+
         lbl_name = Label(text="Display Name", size_hint_y=None, height=dp(28),
                          halign='left', valign='middle')
         lbl_name.bind(size=lambda l, *_: setattr(l, 'text_size',
                                                  (l.width, l.height)))
         box.add_widget(lbl_name)
 
-        ti_name = TextInput(text=cfg.get('display_name', pname),
-                            multiline=False, size_hint_y=None, height=dp(46))
+        ti_name = TextInput(
+            text=cfg.get('display_name', pname),
+            multiline=False,
+            write_tab=False,
+            font_size='16sp',
+            padding=[dp(12), dp(12), dp(12), dp(12)],
+            size_hint_y=None,
+            height=dp(50)
+        )
+        ti_name.bind(on_text_validate=lambda *a: (
+            setattr(ti_name, 'focus', False),
+            Window.release_all_keyboards()
+        ))
         box.add_widget(ti_name)
 
         def make_toggle(label_txt, key, default=False):
@@ -771,26 +886,90 @@ class RunnerApp(App):
         box.add_widget(row_bg)
 
         def save(*args):
-            cfg['display_name'] = ti_name.text.strip() or pname
+            ti_name.focus = False
+            try:
+                Window.release_all_keyboards()
+            except Exception:
+                pass
+
+            old_display = cfg.get('display_name', pname)
+            new_display = ti_name.text.strip() or old_display
+            target_pname = pname
+
+            cfg['display_name'] = new_display
             cfg['visible'] = sw_vis.active
             cfg['pinned'] = sw_pin.active
             cfg['background'] = sw_bg.active
-            self.settings['profiles'][pname] = cfg
+
+            # If display name changed -> rename profile folder & entry .py file
+            if new_display != old_display:
+                safe_new = self._sanitize_name(new_display)
+                if safe_new:
+                    new_pname = self._unique_profile_name(
+                        safe_new, exclude=pname
+                    )
+                    old_dir = os.path.join(self.profiles_dir, pname)
+                    new_dir = os.path.join(self.profiles_dir, new_pname)
+
+                    # 1. Rename profile folder
+                    if new_pname != pname and os.path.isdir(old_dir):
+                        try:
+                            os.rename(old_dir, new_dir)
+                            target_pname = new_pname
+                        except Exception as e:
+                            print(f"[rename] folder rename failed: {e}")
+                            target_pname = pname
+                            new_dir = old_dir
+                    else:
+                        new_dir = old_dir
+
+                    # 2. Rename main.py (or current entry .py) to <new_name>.py
+                    new_root = self._locate_root(new_dir)
+                    old_entry = self._find_entry_file(
+                        new_root, cfg=cfg, pname=pname
+                    )
+                    if old_entry:
+                        new_entry = f"{safe_new}.py"
+                        old_py = os.path.join(new_root, old_entry)
+                        new_py = os.path.join(new_root, new_entry)
+                        if old_py != new_py:
+                            if os.path.exists(new_py):
+                                new_entry = f"{target_pname}.py"
+                                new_py = os.path.join(new_root, new_entry)
+                            if old_py != new_py and not os.path.exists(new_py):
+                                try:
+                                    os.rename(old_py, new_py)
+                                    cfg['entry_file'] = new_entry
+                                except Exception as e:
+                                    print(f"[rename] py rename failed: {e}")
+                                    cfg['entry_file'] = old_entry
+                            else:
+                                cfg['entry_file'] = old_entry
+                        else:
+                            cfg['entry_file'] = old_entry
+
+            # Update settings dictionary cleanly
+            if target_pname != pname:
+                self.settings['profiles'].pop(pname, None)
+                if self.settings.get('last_profile') == pname:
+                    self.settings['last_profile'] = target_pname
+
+            self.settings['profiles'][target_pname] = cfg
             self.save_settings()
             self.show_home()
 
         b_save = RoundButton(text="Save",
-                             size_hint_y=None, height=dp(54),
+                             size_hint_y=None, height=dp(56),
                              font_size='16sp', bold=True,
                              bg_color=(0.15, 0.65, 0.3, 1), radius=dp(14))
         b_save.bind(on_release=save)
         box.add_widget(b_save)
 
-        box.add_widget(Label())
-        self.root_layout.add_widget(box)
+        scroll.add_widget(box)
+        self.root_layout.add_widget(scroll)
 
     # ================================================================
-    #  IMPORT FLOW
+    #  IMPORT FLOW (Never overwrites existing profiles)
     # ================================================================
     def _pick_file(self, *args):
         if platform != 'android':
@@ -879,14 +1058,12 @@ class RunnerApp(App):
                     self._msg("Corrupt ZIP", str(e))
                     return
 
-            safe = "".join(c for c in base
-                           if c.isalnum() or c in ' _-').strip()
-            if not safe:
-                safe = "app_" + str(len(self.settings['profiles']) + 1)
-
+            # Always create a unique profile folder (never overwrite existing)
+            raw_base = self._sanitize_name(base) or (
+                "app_" + str(len(self.settings['profiles']) + 1)
+            )
+            safe = self._unique_profile_name(raw_base)
             target = os.path.join(self.profiles_dir, safe)
-            if os.path.exists(target):
-                shutil.rmtree(target, ignore_errors=True)
             os.makedirs(target, exist_ok=True)
 
             if ext == '.zip':
@@ -895,6 +1072,9 @@ class RunnerApp(App):
                 shutil.copy(tmp, os.path.join(target, "main.py"))
                 os.remove(tmp)
                 self._sync_profiles()
+                if safe in self.settings['profiles']:
+                    self.settings['profiles'][safe]['entry_file'] = "main.py"
+                    self.save_settings()
                 self.show_home()
                 self._msg("Imported", f"'{safe}' is ready.",
                           [("Home", None),
@@ -1035,6 +1215,8 @@ class RunnerApp(App):
     #  RUN PROFILE (Full screen, crash-guarded, clean isolation)
     # ================================================================
     def _locate_root(self, base):
+        if not os.path.isdir(base):
+            return base
         if any(f.endswith('.py') for f in os.listdir(base)):
             return base
         for d in os.listdir(base):
@@ -1049,14 +1231,15 @@ class RunnerApp(App):
         if self._active_profile_root or self.current_sub_app:
             self._cleanup_profile(self._active_profile_root)
 
+        pname = os.path.basename(profile_path)
+        cfg = self.settings['profiles'].get(pname, {})
         root = os.path.abspath(self._locate_root(profile_path))
-        main_py = os.path.join(root, "main.py")
-        if not os.path.exists(main_py):
-            py_files = sorted(f for f in os.listdir(root) if f.endswith('.py'))
-            if not py_files:
-                self._msg("Error", "No .py files found in profile!")
-                return
-            main_py = os.path.join(root, py_files[0])
+
+        entry_name = self._find_entry_file(root, cfg=cfg, pname=pname)
+        if not entry_name:
+            self._msg("Error", "No .py files found in profile!")
+            return
+        main_py = os.path.join(root, entry_name)
 
         # Clear stale bytecode before fresh launch
         self._clear_pycache(root)
@@ -1157,7 +1340,6 @@ class RunnerApp(App):
             Window.unbind(on_keyboard=self._on_keyboard)
             Window.bind(on_keyboard=self._on_keyboard)
 
-            pname = os.path.basename(profile_path)
             self.settings['last_profile'] = pname
             if pname in self.settings['profiles']:
                 self.settings['profiles'][pname]['last_run'] = \
@@ -1366,3 +1548,4 @@ class RunnerApp(App):
 
 if __name__ == '__main__':
     RunnerApp().run()
+
