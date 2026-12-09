@@ -229,6 +229,10 @@ jobs:
             --permission=RECORD_AUDIO \
             --permission=READ_EXTERNAL_STORAGE \
             --permission=WRITE_EXTERNAL_STORAGE \
+            --permission=MANAGE_EXTERNAL_STORAGE \
+            --permission=READ_MEDIA_IMAGES \
+            --permission=READ_MEDIA_VIDEO \
+            --permission=READ_MEDIA_AUDIO \
             --permission=BODY_SENSORS \
             --permission=POST_NOTIFICATIONS \
             --permission=BLUETOOTH_CONNECT \
@@ -257,11 +261,9 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-          # Repo root ane apk/ folder mathi juni .apk remove karo
           git rm -f --ignore-unmatch *.apk apk/*.apk
           rm -f *.apk apk/*.apk
 
-          # apk folder ma navi APK copy karo
           mkdir -p apk
           cp "output/APK_Runner_v${{ env.APP_VERSION }}.apk" "apk/APK_Runner_v${{ env.APP_VERSION }}.apk"
           rm -rf build_src output
