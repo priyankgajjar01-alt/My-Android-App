@@ -2,6 +2,7 @@ from kivy.config import Config
 Config.set('kivy', 'exit_on_escape', '0')
 
 import os
+import re
 import sys
 import gc
 import json
@@ -37,6 +38,32 @@ from kivy.utils import platform
 if platform == 'android':
     from jnius import autoclass
 
+    # ================================================================
+    #  GLOBAL ANDROID BACKSPACE FIX (Runner + ALL Imported Sub-Apps)
+    #  Disables Android IME composing/suggestions that break Backspace
+    #  on pre-filled TextInputs in Kivy SDL2.
+    # ================================================================
+    _orig_ti_init = TextInput.__init__
+    _orig_ti_show_kb = TextInput.show_keyboard
+
+    def _patched_ti_init(self, **kwargs):
+        kwargs['keyboard_suggestions'] = False
+        if kwargs.get('input_type', 'null') == 'text':
+            kwargs['input_type'] = 'null'
+        _orig_ti_init(self, **kwargs)
+        self.keyboard_suggestions = False
+        if getattr(self, 'input_type', 'null') == 'text':
+            self.input_type = 'null'
+
+    def _patched_ti_show_kb(self, *args, **kwargs):
+        self.keyboard_suggestions = False
+        if getattr(self, 'input_type', 'null') == 'text':
+            self.input_type = 'null'
+        return _orig_ti_show_kb(self, *args, **kwargs)
+
+    TextInput.__init__ = _patched_ti_init
+    TextInput.show_keyboard = _patched_ti_show_kb
+
 DEFAULT_BG_COLOR = (0, 0.12, 0.25, 1)
 Window.clearcolor = DEFAULT_BG_COLOR
 
@@ -56,8 +83,8 @@ PERMISSION_MODULE_VERSION = "# PERMISSION_MODULE_VERSION: 3"
 
 PERMISSION_MODULE_CODE = r'''# PERMISSION_MODULE_VERSION: 3
 """
-permission.py -- APK Runner's single source of truth for ALL permissions.
-Auto-created by main.py inside user_data_dir so runner & sub-apps can import it.
+permission.py -- Optional on-demand permissions helper for sub-apps that need
+Bluetooth, WiFi, Camera, Location, or Storage. Not forced on Runner startup.
 """
 
 from kivy.utils import platform
@@ -344,12 +371,10 @@ def render_home(app):
             print(f"[UI] Extension '{fname}' build error: {e}")
             traceback.print_exc()
 
-    # Fixed full-screen RelativeLayout (no ScrollView)
     grid_canvas = RelativeLayout(size_hint=(1, 1))
     grid_overlay = InstructionGroup()
     grid_canvas.canvas.before.add(grid_overlay)
 
-    # Row 0, Col 0..1: App Title
     title_txt = "EDIT UI" if app.edit_ui_mode else "APK Runner"
     lbl_title = Label(
         text=title_txt,
@@ -388,12 +413,10 @@ def render_home(app):
             grid_overlay, bw_total, bh_total, total_rows, show_lines=app.edit_ui_mode
         )
 
-        # Position Row 0 Title (Col 0..1)
         tx, ty, tw, th = calc_cell_rect(bw_total, bh_total, row=0, col=0, rowspan=1, colspan=2)
         lbl_title.size = (tw, th)
         lbl_title.pos = (tx, ty)
 
-        # Position EVERY extension widget using its real row, col, rowspan, colspan
         for widget, grid in grid_items:
             cx, cy, cw, ch = calc_cell_rect(
                 bw_total,
@@ -418,13 +441,13 @@ def render_home(app):
 
 
 # ================================================================
-#  extensions/setting.py (Settings Button + Import + Add Extension)
+#  extensions/setting.py (v4: Backspace-fixed Editor + Optional Perms)
 # ================================================================
-SETTING_EXT_VERSION = "# EXT_SETTING_VERSION: 3"
+SETTING_EXT_VERSION = "# EXT_SETTING_VERSION: 4"
 
-SETTING_EXT_CODE = r'''# EXT_SETTING_VERSION: 3
+SETTING_EXT_CODE = r'''# EXT_SETTING_VERSION: 4
 """
-extensions/setting.py -- Settings button & screen (Import, Add Extension, Remove, Permissions).
+extensions/setting.py -- Settings button & screen (Import, Add Extension, Remove, Optional Perms).
 """
 
 import os
@@ -579,60 +602,96 @@ def open_settings_screen(app):
     b_hid.bind(on_release=_toggle_hid)
     box.add_widget(b_hid)
 
+    # Optional: All Files Access (only if a sub-app needs external storage)
     has_all = app.permission.has_all_files_access()
     perm_txt = (
         "All Files Access: GRANTED"
         if has_all else
-        "All Files Access: TAP TO ALLOW"
+        "All Files Access: OPTIONAL (Tap to Allow)"
     )
-    perm_bg = (0.15, 0.6, 0.3, 1) if has_all else (0.85, 0.5, 0.1, 1)
+    perm_bg = (0.15, 0.6, 0.3, 1) if has_all else (0.5, 0.42, 0.18, 1)
     b_perm = app.make_button(
         text=perm_txt,
-        font_size='16sp',
+        font_size='15sp',
         bold=True,
         size_hint_y=None,
-        height=dp(58),
+        height=dp(56),
         bg_color=perm_bg,
         radius=dp(16),
     )
     b_perm.bind(on_release=lambda *a: app.permission.request_all_files_access())
     box.add_widget(b_perm)
 
+    # Optional: BT / WiFi / Camera permissions (only when running hardware sub-apps)
+    b_hw_perm = app.make_button(
+        text="Optional Permissions (BT / WiFi / Cam)",
+        font_size='15sp',
+        bold=True,
+        size_hint_y=None,
+        height=dp(56),
+        bg_color=(0.24, 0.34, 0.48, 1),
+        radius=dp(16),
+    )
+    b_hw_perm.bind(on_release=lambda *a: app.permission.request_all())
+    box.add_widget(b_hw_perm)
+
     scroll.add_widget(box)
     app.root_layout.add_widget(scroll)
 
 
 def open_add_extension_popup(app, edit_filename=None, initial_code=None):
-    """Popup to write or paste Python extension code directly into extensions/."""
-    content = BoxLayout(orientation='vertical', padding=dp(12), spacing=dp(10))
+    """Popup to write or paste Python extension code with Android Backspace fix."""
+    content = BoxLayout(orientation='vertical', padding=dp(10), spacing=dp(8))
 
     lbl_fn = Label(
         text="Extension File Name (e.g. custom_btn.py):",
         font_size='13sp',
         size_hint_y=None,
-        height=dp(24),
+        height=dp(22),
         halign='left',
         valign='middle',
     )
     lbl_fn.bind(size=lambda l, *_: setattr(l, 'text_size', (l.width, l.height)))
     content.add_widget(lbl_fn)
 
-    fn_row = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
+    fn_row = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(6))
     ti_fname = TextInput(
         text=edit_filename or "custom_tool.py",
         multiline=False,
         write_tab=False,
+        keyboard_suggestions=False,
+        input_type='null',
         font_size='15sp',
         readonly=bool(edit_filename),
     )
     fn_row.add_widget(ti_fname)
+
+    # Track last focused input so toolbar <- Backspace works on either field
+    active_ti = [None]
+
+    b_bksp = app.make_button(
+        text="<-",
+        font_size='16sp',
+        bold=True,
+        size_hint=(None, None),
+        size=(dp(50), dp(44)),
+        bg_color=(0.52, 0.36, 0.18, 1),
+        radius=dp(10),
+    )
+    def _do_bksp(*a):
+        target = active_ti[0] or ti_code
+        if target and not target.readonly:
+            target.do_backspace()
+            target.focus = True
+    b_bksp.bind(on_release=_do_bksp)
+    fn_row.add_widget(b_bksp)
 
     b_paste = app.make_button(
         text="Paste",
         font_size='13sp',
         bold=True,
         size_hint=(None, None),
-        size=(dp(72), dp(44)),
+        size=(dp(64), dp(44)),
         bg_color=(0.2, 0.5, 0.8, 1),
         radius=dp(10),
     )
@@ -652,7 +711,7 @@ def open_add_extension_popup(app, edit_filename=None, initial_code=None):
         font_size='13sp',
         bold=True,
         size_hint=(None, None),
-        size=(dp(68), dp(44)),
+        size=(dp(60), dp(44)),
         bg_color=(0.55, 0.25, 0.25, 1),
         radius=dp(10),
     )
@@ -664,14 +723,19 @@ def open_add_extension_popup(app, edit_filename=None, initial_code=None):
         text=initial_code if initial_code is not None else NEW_EXTENSION_TEMPLATE,
         multiline=True,
         write_tab=False,
+        keyboard_suggestions=False,
+        input_type='null',
         font_size='13sp',
     )
+    active_ti[0] = ti_code
+    ti_fname.bind(focus=lambda inst, val: active_ti.__setitem__(0, inst) if val else None)
+    ti_code.bind(focus=lambda inst, val: active_ti.__setitem__(0, inst) if val else None)
     content.add_widget(ti_code)
 
     popup = Popup(
         title="Edit Extension" if edit_filename else "Add Extension (.py)",
         content=content,
-        size_hint=(0.95, 0.88),
+        size_hint=(0.96, 0.9),
         auto_dismiss=False,
     )
 
@@ -836,11 +900,11 @@ def open_manage_extensions(app):
 
 
 # ================================================================
-#  extensions/edit_ui.py (Edit UI Button + Card Size & Grid Editor)
+#  extensions/edit_ui.py (v4: Backspace-fixed Name Input + Grid Size)
 # ================================================================
-EDIT_UI_EXT_VERSION = "# EXT_EDIT_UI_VERSION: 3"
+EDIT_UI_EXT_VERSION = "# EXT_EDIT_UI_VERSION: 4"
 
-EDIT_UI_EXT_CODE = r'''# EXT_EDIT_UI_VERSION: 3
+EDIT_UI_EXT_CODE = r'''# EXT_EDIT_UI_VERSION: 4
 """
 extensions/edit_ui.py -- Edit UI button & Card Size/Position/Code editor.
 """
@@ -959,16 +1023,32 @@ def open_card_editor(app, pname):
     lbl_name.bind(size=lambda l, *_: setattr(l, 'text_size', (l.width, l.height)))
     box.add_widget(lbl_name)
 
-    name_row = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
+    name_row = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(6))
     ti_name = TextInput(
         text=disp_val,
         multiline=False,
         write_tab=False,
+        keyboard_suggestions=False,
+        input_type='null',
         font_size='16sp',
         padding=[dp(12), dp(12), dp(12), dp(12)],
     )
-    ti_name.bind(on_text_validate=lambda *a: setattr(ti_name, 'focus', False))
     name_row.add_widget(ti_name)
+
+    b_bksp = app.make_button(
+        text="<-",
+        font_size='16sp',
+        bold=True,
+        size_hint=(None, None),
+        size=(dp(48), dp(48)),
+        bg_color=(0.52, 0.36, 0.18, 1),
+        radius=dp(12),
+    )
+    b_bksp.bind(on_release=lambda *a: (
+        ti_name.do_backspace(),
+        setattr(ti_name, 'focus', True),
+    ))
+    name_row.add_widget(b_bksp)
 
     b_clr = app.make_button(
         text="X",
@@ -1210,7 +1290,7 @@ class RoundButton(ButtonBehavior, Label):
 
 
 # ================================================================
-#  Runner App (Core Engine + Profile Runtime + Module Bootstrapper)
+#  Runner App (Pure Universal Sub-App Container + Extension Host)
 # ================================================================
 class RunnerApp(App):
     _TRACKED_WINDOW_EVENTS = (
@@ -1240,7 +1320,7 @@ class RunnerApp(App):
             if p not in sys.path:
                 sys.path.insert(0, p)
 
-        # ---- Auto-create / upgrade core modules in user_data_dir ----
+        # ---- Auto-create / upgrade core modules (no forced BT/WiFi prompts) ----
         self.permission = self._ensure_module_file(
             os.path.join(self.user_data_dir, "permission.py"),
             "permission",
@@ -1251,6 +1331,9 @@ class RunnerApp(App):
 
         # ---- Auto-create / load setting.json ----
         self.settings = self._load_settings()
+        if self.settings.get('first_run'):
+            self.settings['first_run'] = False
+            self.save_settings()
 
         self.original_cwd = os.getcwd()
         self.current_sub_app = None
@@ -1275,32 +1358,9 @@ class RunnerApp(App):
         ExceptionManager.add_handler(self._exc_handler)
         Window.bind(on_keyboard=self._on_keyboard)
 
-        # ---- Request runtime permissions + All Files Access prompt ----
-        def _on_perm_result(perms, grants):
-            if self.settings.get('first_run'):
-                print("[runner] Granted:", self.permission.check_all())
-                self.settings['first_run'] = False
-                self.save_settings()
-            if not self.permission.has_all_files_access():
-                Clock.schedule_once(lambda dt: self._prompt_all_files_access(), 0.3)
-
-        self.permission.request_all(callback=_on_perm_result)
-
         self.root_layout = BoxLayout(orientation='vertical')
         self.show_home()
         return self.root_layout
-
-    def _prompt_all_files_access(self):
-        if self.permission.has_all_files_access():
-            return
-        self._msg(
-            "All Files Access",
-            "Storage ma badhi files access karva mate 'All files access' ON karo.",
-            [
-                ("Later", None),
-                ("Allow Now", lambda: self.permission.request_all_files_access()),
-            ]
-        )
 
     # ================================================================
     #  CORE MODULE & EXTENSION LOADER
@@ -1372,7 +1432,6 @@ class RunnerApp(App):
     #  PROFILE CARD EXTENSION GENERATOR (Smart 6-Col Slot Placement)
     # ================================================================
     def _next_available_slot(self, colspan=3, rowspan=1):
-        """Find first free (row, col) on the 6-column grid starting from Row 1."""
         occupied = set()
         for cfg in self.settings['profiles'].values():
             g = cfg.get('grid', {})
@@ -1399,7 +1458,6 @@ class RunnerApp(App):
         return {"row": 1, "col": 0, "rowspan": rowspan, "colspan": colspan}
 
     def sync_card_from_extension(self, fname):
-        """Sync manual edits from extensions/card_<pname>.py back into setting.json."""
         if not fname.startswith('card_') or not fname.endswith('.py'):
             return
         pname = fname[5:-3]
@@ -1612,6 +1670,39 @@ def build_widget(app):
                 return cand
         py_files = sorted(f for f in os.listdir(root) if f.endswith('.py'))
         return py_files[0] if py_files else None
+
+    def _pick_profile_app_class(self, mod, main_py):
+        """Accurately pick the profile's own App subclass (never an unrelated class)."""
+        own_apps = []
+        any_apps = []
+
+        for name in dir(mod):
+            obj = getattr(mod, name)
+            if (isinstance(obj, type)
+                    and issubclass(obj, App)
+                    and obj is not App
+                    and obj is not RunnerApp):
+                any_apps.append((name, obj))
+                if getattr(obj, '__module__', '') == mod.__name__:
+                    own_apps.append((name, obj))
+
+        candidates = own_apps or any_apps
+        if not candidates:
+            return None
+
+        # Prefer the class explicitly called via ClassName().run() in main_py
+        try:
+            with open(main_py, 'r', encoding='utf-8', errors='ignore') as f:
+                src = f.read()
+            matches = re.findall(r'([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*\)\s*\.run\s*\(', src)
+            cand_map = dict(candidates)
+            for cls_name in reversed(matches):
+                if cls_name in cand_map:
+                    return cand_map[cls_name]
+        except Exception:
+            pass
+
+        return candidates[0][1]
 
     def _dismiss_focused_input(self):
         found = False
@@ -2184,7 +2275,7 @@ def build_widget(app):
                 dirs.remove('__pycache__')
 
     # ================================================================
-    #  RUN PROFILE (Full screen, crash-guarded, clean isolation)
+    #  RUN PROFILE (Universal, Full-screen, Isolated & Crash-Guarded)
     # ================================================================
     def _locate_root(self, base):
         if not os.path.isdir(base):
@@ -2252,14 +2343,9 @@ def build_widget(app):
 
             sub_app = captured_apps[-1] if captured_apps else None
             if sub_app is None:
-                for name in dir(mod):
-                    obj = getattr(mod, name)
-                    if (isinstance(obj, type)
-                            and issubclass(obj, App)
-                            and obj is not App
-                            and obj is not RunnerApp):
-                        sub_app = obj()
-                        break
+                app_cls = self._pick_profile_app_class(mod, main_py)
+                if app_cls is not None:
+                    sub_app = app_cls()
 
             if sub_app is None:
                 self._handle_profile_crash(
