@@ -49,9 +49,6 @@ if platform == 'android':
 
     # ================================================================
     #  GLOBAL ANDROID BACKSPACE FIX (Runner + ALL Imported Sub-Apps)
-    #  Keeps SDLActivity.mTextEdit populated with a non-empty buffer
-    #  and selection >= 32 so Android IME (Gboard) always dispatches
-    #  deleteSurroundingText / KEYCODE_DEL on pre-filled TextInputs.
     # ================================================================
     def _sync_android_ime_buffer(ti):
         if not getattr(ti, 'focus', False):
@@ -91,8 +88,12 @@ if platform == 'android':
 
     def _patched_ti_init(self, **kwargs):
         kwargs['keyboard_suggestions'] = False
+        if kwargs.get('input_type') == 'null':
+            kwargs['input_type'] = 'text'
         _orig_ti_init(self, **kwargs)
         self.keyboard_suggestions = False
+        if getattr(self, 'input_type', '') == 'null':
+            self.input_type = 'text'
         self.bind(
             focus=lambda inst, val: Clock.schedule_once(
                 lambda dt: _sync_android_ime_buffer(inst), 0.08
@@ -103,6 +104,8 @@ if platform == 'android':
 
     def _patched_ti_show_kb(self, *args, **kwargs):
         self.keyboard_suggestions = False
+        if getattr(self, 'input_type', '') == 'null':
+            self.input_type = 'text'
         res = _orig_ti_show_kb(self, *args, **kwargs)
         Clock.schedule_once(lambda dt: _sync_android_ime_buffer(self), 0.06)
         Clock.schedule_once(lambda dt: _sync_android_ime_buffer(self), 0.18)
@@ -114,12 +117,19 @@ if platform == 'android':
 DEFAULT_BG_COLOR = (0.0, 0.12, 0.25, 1.0)
 Window.clearcolor = DEFAULT_BG_COLOR
 
+CORE_EXTENSIONS = (
+    'setting.py',
+    'edit_ui.py',
+    'import_backup.py',
+    'export_backup.py',
+)
+
 
 # ================================================================
 #  EMBEDDED DEFAULTS & MODULAR TEMPLATES (auto-created on launch)
 # ================================================================
 DEFAULT_SETTINGS = {
-    "version": 4,
+    "version": 5,
     "theme": "navy",
     "first_run": True,
     "last_profile": None,
@@ -130,8 +140,7 @@ PERMISSION_MODULE_VERSION = "# PERMISSION_MODULE_VERSION: 3"
 
 PERMISSION_MODULE_CODE = r'''# PERMISSION_MODULE_VERSION: 3
 """
-permission.py -- Optional on-demand permissions helper for sub-apps that need
-Bluetooth, WiFi, Camera, Location, or Storage. Not forced on Runner startup.
+permission.py -- Optional on-demand permissions helper for sub-apps.
 """
 
 from kivy.utils import platform
@@ -296,15 +305,13 @@ def check_all():
 
 
 # ================================================================
-#  UI.py CODE (v5: Live-Editable Theme, Grid Lines & Extension Hooks)
+#  UI.py CODE (v6: 12 Columns x 32dp Row Height + Live Hooks)
 # ================================================================
-UI_MODULE_VERSION = "# UI_MODULE_VERSION: 5"
+UI_MODULE_VERSION = "# UI_MODULE_VERSION: 6"
 
-UI_MODULE_CODE = r'''# UI_MODULE_VERSION: 5
+UI_MODULE_CODE = r'''# UI_MODULE_VERSION: 6
 """
-UI.py -- Fully Customizable Main Screen (Edit directly inside APK Runner!).
-Change BG_COLOR, grid lines, columns, row height, or hook custom extensions
-without rebuilding the APK.
+UI.py -- Fully Customizable Main Screen (12 Columns x 32dp Row Height).
 """
 
 import os
@@ -324,27 +331,29 @@ from kivy.metrics import dp
 # ================================================================
 #  LIVE UI SETTINGS (Edit in Settings -> Edit UI.py)
 # ================================================================
-# Pure Black + Cyan preset:
-#   BG_COLOR = (0.0, 0.0, 0.0, 1.0)
-#   GRID_LINE_COLOR = (0.39, 1.0, 0.85, 0.22)
-
 BG_COLOR = (0.0, 0.12, 0.25, 1.0)
-TITLE_TEXT = "APK Runner"
+TITLE_TEXT = "APK"
 TITLE_COLOR = (1.0, 1.0, 1.0, 1.0)
 ACCENT_COLOR = (0.39, 1.0, 0.85, 1.0)
 
-COLS = 6                                   # Number of columns (default 6)
-ROW_HEIGHT_DP = 64                         # 1 row height in dp
-PAD_DP = 12                                # Outer margin in dp
-GAP_DP = 8                                 # Space between grid cells in dp
+COLS = 12                                  # 12-column grid
+ROW_HEIGHT_DP = 32                         # 32dp per row
+PAD_DP = 10                                # Outer margin in dp
+GAP_DP = 6                                 # Space between grid cells in dp
 
 SHOW_GRID_ALWAYS = False                   # True = always show grid lines
 GRID_LINE_COLOR = (0.39, 1.0, 0.85, 0.18)  # Grid line RGBA color
 GRID_LINE_WIDTH = 1.0                      # Grid line thickness
 
+CORE_EXT_NAMES = (
+    'setting.py',
+    'edit_ui.py',
+    'import_backup.py',
+    'export_backup.py',
+)
+
 
 def load_extensions(extensions_dir):
-    """Freshly load all .py extensions from extensions/ folder."""
     loaded = []
     if not os.path.isdir(extensions_dir):
         return loaded
@@ -368,7 +377,6 @@ def load_extensions(extensions_dir):
 
 
 def calc_cell_rect(area_width, area_height, row, col, rowspan=1, colspan=1):
-    """Convert (row, col, rowspan, colspan) on the grid into (x, y, w, h)."""
     cols = max(1, int(COLS))
     row_h = dp(ROW_HEIGHT_DP)
     pad = dp(PAD_DP)
@@ -390,7 +398,6 @@ def calc_cell_rect(area_width, area_height, row, col, rowspan=1, colspan=1):
 
 
 def _update_grid_overlay(overlay_group, width, height, total_rows, show_lines=False):
-    """Draw grid lines across the screen when SHOW_GRID_ALWAYS or Edit UI is ON."""
     overlay_group.clear()
     if not show_lines or width <= 0 or height <= 0:
         return
@@ -404,7 +411,6 @@ def _update_grid_overlay(overlay_group, width, height, total_rows, show_lines=Fa
 
 
 def render_home(app):
-    """Render APK Runner's customizable fixed grid screen + extension hooks."""
     app.current_screen = 'home'
     try:
         Window.softinput_mode = ''
@@ -444,7 +450,7 @@ def render_home(app):
                 continue
             widget.size_hint = (None, None)
             grid_items.append((widget, grid))
-            if fname not in ('setting.py', 'edit_ui.py'):
+            if fname not in CORE_EXT_NAMES:
                 has_non_core_item = True
         except Exception as e:
             print(f"[UI] Extension '{fname}' build error: {e}")
@@ -454,10 +460,10 @@ def render_home(app):
     grid_overlay = InstructionGroup()
     grid_canvas.canvas.before.add(grid_overlay)
 
-    title_txt = "EDIT UI" if app.edit_ui_mode else str(TITLE_TEXT)
+    title_txt = "EDIT" if app.edit_ui_mode else str(TITLE_TEXT)
     lbl_title = Label(
         text=title_txt,
-        font_size='17sp' if app.edit_ui_mode else '19sp',
+        font_size='15sp',
         bold=True,
         color=tuple(ACCENT_COLOR) if app.edit_ui_mode else tuple(TITLE_COLOR),
         halign='left',
@@ -490,7 +496,7 @@ def render_home(app):
         cols = max(1, int(COLS))
 
         usable_h = max(row_h, bh_total - (pad * 2))
-        total_rows = max(4, int((usable_h + gap) // (row_h + gap)))
+        total_rows = max(8, int((usable_h + gap) // (row_h + gap)))
         show_lines = bool(SHOW_GRID_ALWAYS or app.edit_ui_mode)
 
         _update_grid_overlay(
@@ -507,14 +513,14 @@ def render_home(app):
                 bh_total,
                 row=grid.get('row', 1),
                 col=grid.get('col', 0),
-                rowspan=grid.get('rowspan', 1),
-                colspan=grid.get('colspan', 3),
+                rowspan=grid.get('rowspan', 2),
+                colspan=grid.get('colspan', 6),
             )
             widget.size = (cw, ch)
             widget.pos = (cx, cy)
 
         if empty_lbl is not None:
-            ex, ey, ew, eh = calc_cell_rect(bw_total, bh_total, row=2, col=0, rowspan=2, colspan=cols)
+            ex, ey, ew, eh = calc_cell_rect(bw_total, bh_total, row=3, col=0, rowspan=3, colspan=cols)
             empty_lbl.size = (ew, eh)
             empty_lbl.pos = (ex, ey)
 
@@ -535,13 +541,444 @@ def render_home(app):
 
 
 # ================================================================
-#  extensions/setting.py (v6: Standard TextInput for Full Backspace)
+#  extensions/import_backup.py (FIXED: Row 0, Col 2, 1x2)
+#  Restores ONLY profiles/ & user extensions/ (No Black Screen)
 # ================================================================
-SETTING_EXT_VERSION = "# EXT_SETTING_VERSION: 6"
+IMPORT_EXT_VERSION = "# EXT_IMPORT_VERSION: 1"
 
-SETTING_EXT_CODE = r'''# EXT_SETTING_VERSION: 6
+IMPORT_EXT_CODE = r'''# EXT_IMPORT_VERSION: 1
 """
-extensions/setting.py -- Settings button & screen (Import, Edit UI.py, Extensions, Remove).
+extensions/import_backup.py -- Fixed Top Bar Import Backup Button (Row 0, Col 2, 1x2).
+Restores ONLY profiles/ and user extensions/ from ZIP without touching UI.py or core buttons.
+"""
+
+import os
+import shutil
+import zipfile
+import threading
+import traceback
+
+from kivy.clock import Clock
+from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.label import Label
+from kivy.uix.popup import Popup
+from kivy.uix.progressbar import ProgressBar
+from kivy.metrics import dp
+from kivy.utils import platform
+
+ENABLED = True
+GRID = {
+    "row": 0,
+    "col": 2,
+    "rowspan": 1,
+    "colspan": 2,
+}
+
+RESTORE_REQ_CODE = 405
+_picking_backup = False
+PROTECTED_CORE = (
+    'setting.py',
+    'edit_ui.py',
+    'import_backup.py',
+    'export_backup.py',
+)
+
+
+def build_widget(app):
+    btn = app.make_button(
+        text="Import",
+        font_size='12sp',
+        bold=True,
+        bg_color=(0.82, 0.48, 0.15, 1),
+        radius=dp(8),
+    )
+    btn.bind(on_release=lambda *a: _confirm_restore(app))
+    return btn
+
+
+def _confirm_restore(app):
+    app._msg(
+        "Import Backup?",
+        "Backup .zip select karo.\nKhali Profiles ane Extensions j restore thase (Main UI safe rahese).",
+        [
+            ("Cancel", None),
+            ("Select ZIP", lambda: pick_backup_zip(app)),
+        ],
+    )
+
+
+def pick_backup_zip(app):
+    global _picking_backup
+    if platform != 'android':
+        app._msg("Info", "Import backup khali Android par chale chhe.")
+        return
+    if _picking_backup:
+        return
+    _picking_backup = True
+
+    from android import activity
+    from jnius import autoclass
+
+    Intent = autoclass('android.content.Intent')
+    intent = Intent(Intent.ACTION_GET_CONTENT)
+    intent.setType("*/*")
+    intent.addCategory(Intent.CATEGORY_OPENABLE)
+
+    def on_result(rc, res, data):
+        global _picking_backup
+        if rc != RESTORE_REQ_CODE:
+            return
+        activity.unbind(on_activity_result=on_result)
+        _picking_backup = False
+        if res == -1 and data is not None:
+            uri = data.getData()
+            if uri is not None:
+                # 0.35s delay lets Android OpenGL surface resume cleanly (fixes black screen)
+                Clock.schedule_once(lambda dt, u=uri: _start_restore(app, u), 0.35)
+
+    activity.bind(on_activity_result=on_result)
+    try:
+        autoclass('org.kivy.android.PythonActivity').mActivity.startActivityForResult(
+            intent, RESTORE_REQ_CODE
+        )
+    except Exception as e:
+        activity.unbind(on_activity_result=on_result)
+        _picking_backup = False
+        app._msg("Picker Error", str(e))
+
+
+def _start_restore(app, uri):
+    from jnius import autoclass
+
+    content = BoxLayout(orientation='vertical', padding=dp(16), spacing=dp(12))
+    lbl_status = Label(text="Reading backup ZIP...", halign='center', valign='middle')
+    lbl_status.bind(size=lambda l, *_: setattr(l, 'text_size', (l.width, l.height)))
+    bar = ProgressBar(max=100, value=5)
+    content.add_widget(lbl_status)
+    content.add_widget(bar)
+
+    popup = Popup(
+        title="Importing Backup",
+        content=content,
+        size_hint=(0.9, 0.36),
+        auto_dismiss=False,
+    )
+    popup.open()
+
+    tmp_zip = os.path.join(app.user_data_dir, "tmp_restore_backup.zip")
+
+    def _worker():
+        restored_count = 0
+        try:
+            PA = autoclass('org.kivy.android.PythonActivity')
+            resolver = PA.mActivity.getContentResolver()
+            istream = resolver.openInputStream(uri)
+            if istream is None:
+                raise IOError("Selected file open na thai saki.")
+
+            try:
+                with open(tmp_zip, 'wb') as f:
+                    buf = bytearray(8192)
+                    while True:
+                        n = istream.read(buf)
+                        if n == -1:
+                            break
+                        f.write(buf[:n])
+            finally:
+                istream.close()
+
+            Clock.schedule_once(
+                lambda dt: (
+                    setattr(lbl_status, 'text', "Verifying ZIP..."),
+                    setattr(bar, 'value', 15),
+                ),
+                0,
+            )
+
+            with zipfile.ZipFile(tmp_zip, 'r') as zf:
+                bad = zf.testzip()
+                if bad is not None:
+                    raise ValueError(f"Corrupt ZIP at: {bad}")
+
+                members = [
+                    m for m in zf.infolist()
+                    if not m.is_dir() and not m.filename.startswith("__MACOSX/")
+                ]
+                # Filter ONLY profiles/ and user extensions/ (NEVER overwrite UI.py or core buttons)
+                valid_members = []
+                for m in members:
+                    norm_rel = os.path.normpath(m.filename).replace("\\", "/")
+                    if norm_rel.startswith("..") or os.path.isabs(norm_rel):
+                        continue
+                    if norm_rel.startswith("profiles/"):
+                        valid_members.append((m, norm_rel))
+                    elif norm_rel.startswith("extensions/"):
+                        fname = os.path.basename(norm_rel)
+                        if fname not in PROTECTED_CORE:
+                            valid_members.append((m, norm_rel))
+
+                if not valid_members:
+                    raise ValueError(
+                        "ZIP ma koi profiles/ ke extensions/ files nathi mali."
+                    )
+
+                base_abs = os.path.abspath(app.user_data_dir)
+                total = max(1, len(valid_members))
+                step = max(1, total // 50)
+
+                for i, (member, norm_rel) in enumerate(valid_members):
+                    dest_path = os.path.abspath(os.path.join(base_abs, norm_rel))
+                    if not dest_path.startswith(base_abs + os.sep):
+                        continue
+                    os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+                    with zf.open(member, 'r') as src, open(dest_path, 'wb') as dst:
+                        shutil.copyfileobj(src, dst)
+                    restored_count += 1
+
+                    if i % step == 0 or i == total - 1:
+                        pct = 20 + ((i + 1) / total) * 80
+                        Clock.schedule_once(
+                            lambda dt, p=pct, n=i + 1: (
+                                setattr(bar, 'value', p),
+                                setattr(lbl_status, 'text', f"Extracting {n}/{total}..."),
+                            ),
+                            0,
+                        )
+
+            if os.path.exists(tmp_zip):
+                os.remove(tmp_zip)
+
+            def _apply_live(dt):
+                try:
+                    popup.dismiss()
+                except Exception:
+                    pass
+                app._sync_profiles()
+                # Sync restored card positions/names from extensions/card_*.py
+                try:
+                    for fn in os.listdir(app.extensions_dir):
+                        if fn.startswith("card_") and fn.endswith(".py"):
+                            app.sync_card_from_extension(fn)
+                except Exception:
+                    pass
+                app.edit_ui_mode = False
+                app.show_home()
+                app._msg(
+                    "Import Complete",
+                    f"{restored_count} files (Profiles & Extensions) restore thai gayi chhe!",
+                )
+
+            Clock.schedule_once(_apply_live, 0.25)
+
+        except Exception as e:
+            traceback.print_exc()
+            if os.path.exists(tmp_zip):
+                try:
+                    os.remove(tmp_zip)
+                except Exception:
+                    pass
+
+            def _fail(dt, err=str(e)):
+                try:
+                    popup.dismiss()
+                except Exception:
+                    pass
+                app.show_home()
+                app._msg("Import Error", err)
+
+            Clock.schedule_once(_fail, 0.1)
+
+    threading.Thread(target=_worker, daemon=True).start()
+'''
+
+
+# ================================================================
+#  extensions/export_backup.py (FIXED: Row 0, Col 5, 1x2)
+#  Exports ONLY profiles/ & user extensions/ to Download/ (.zip)
+# ================================================================
+EXPORT_EXT_VERSION = "# EXT_EXPORT_VERSION: 1"
+
+EXPORT_EXT_CODE = r'''# EXT_EXPORT_VERSION: 1
+"""
+extensions/export_backup.py -- Fixed Top Bar Export Backup Button (Row 0, Col 5, 1x2).
+Exports ONLY profiles/ and user extensions/ to Download/ as a .zip (excludes UI.py & core buttons).
+"""
+
+import os
+import zipfile
+import datetime
+import threading
+import traceback
+
+from kivy.clock import Clock
+from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.label import Label
+from kivy.uix.popup import Popup
+from kivy.uix.progressbar import ProgressBar
+from kivy.metrics import dp
+from kivy.utils import platform
+
+ENABLED = True
+GRID = {
+    "row": 0,
+    "col": 5,
+    "rowspan": 1,
+    "colspan": 2,
+}
+
+DOWNLOAD_DIR = "/storage/emulated/0/Download"
+PROTECTED_CORE = (
+    'setting.py',
+    'edit_ui.py',
+    'import_backup.py',
+    'export_backup.py',
+)
+
+
+def build_widget(app):
+    btn = app.make_button(
+        text="Export",
+        font_size='12sp',
+        bold=True,
+        bg_color=(0.12, 0.58, 0.45, 1),
+        radius=dp(8),
+    )
+    btn.bind(on_release=lambda *a: start_export(app))
+    return btn
+
+
+def _collect_items(app):
+    base = os.path.abspath(app.user_data_dir)
+    items = []
+
+    for folder_name in ("profiles", "extensions"):
+        folder_path = os.path.join(base, folder_name)
+        if not os.path.isdir(folder_path):
+            continue
+        for root_dir, dirs, files in os.walk(folder_path):
+            dirs[:] = [d for d in dirs if d != "__pycache__"]
+            for fname in files:
+                if fname.endswith(".pyc") or fname.startswith("tmp_"):
+                    continue
+                if folder_name == "extensions" and fname in PROTECTED_CORE:
+                    continue
+                full_p = os.path.join(root_dir, fname)
+                rel_p = os.path.relpath(full_p, base).replace("\\", "/")
+                items.append((full_p, rel_p))
+
+    return items
+
+
+def start_export(app):
+    app.save_settings()
+    items = _collect_items(app)
+    if not items:
+        app._msg("Export", "Backup karva mate koi profiles ke extensions nathi.")
+        return
+
+    ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    zip_name = f"APK_Runner_Backup_{ts}.zip"
+
+    if platform == 'android' and os.path.isdir(DOWNLOAD_DIR):
+        target_dir = DOWNLOAD_DIR
+    else:
+        target_dir = app.user_data_dir
+
+    target_zip = os.path.join(target_dir, zip_name)
+
+    content = BoxLayout(orientation='vertical', padding=dp(16), spacing=dp(12))
+    lbl_status = Label(text="Exporting Profiles & Extensions...", halign='center', valign='middle')
+    lbl_status.bind(size=lambda l, *_: setattr(l, 'text_size', (l.width, l.height)))
+    bar = ProgressBar(max=100, value=0)
+    content.add_widget(lbl_status)
+    content.add_widget(bar)
+
+    popup = Popup(
+        title="Exporting Backup",
+        content=content,
+        size_hint=(0.9, 0.36),
+        auto_dismiss=False,
+    )
+    popup.open()
+
+    def _worker():
+        total = max(1, len(items))
+        step = max(1, total // 50)
+        final_path = target_zip
+        used_fallback = False
+
+        try:
+            try:
+                zf = zipfile.ZipFile(final_path, 'w', compression=zipfile.ZIP_DEFLATED)
+            except (PermissionError, OSError):
+                final_path = os.path.join(app.user_data_dir, zip_name)
+                zf = zipfile.ZipFile(final_path, 'w', compression=zipfile.ZIP_DEFLATED)
+                used_fallback = True
+
+            with zf:
+                for i, (src_path, arc_name) in enumerate(items):
+                    if os.path.isfile(src_path):
+                        zf.write(src_path, arc_name)
+                    if i % step == 0 or i == total - 1:
+                        pct = ((i + 1) / total) * 100
+                        Clock.schedule_once(
+                            lambda dt, p=pct, n=i + 1: (
+                                setattr(bar, 'value', p),
+                                setattr(lbl_status, 'text', f"Zipping {n}/{total} files..."),
+                            ),
+                            0,
+                        )
+
+            size_kb = max(1, os.path.getsize(final_path) // 1024)
+
+            def _done(dt):
+                try:
+                    popup.dismiss()
+                except Exception:
+                    pass
+                if used_fallback:
+                    app._msg(
+                        "Permission Needed",
+                        f"Download folder lock chhe.\nApp folder ma save thayu: {zip_name}\n\n"
+                        "Download ma save karva 'All Files Access' allow karo.",
+                        [
+                            ("Close", None),
+                            ("Allow Access", lambda: app.permission.request_all_files_access()),
+                        ],
+                    )
+                else:
+                    app._msg(
+                        "Export Complete",
+                        f"Profiles & Extensions backup Download ma save thayu!\n\n"
+                        f"File: {zip_name}\nFiles: {total} | Size: {size_kb} KB",
+                    )
+
+            Clock.schedule_once(_done, 0.15)
+
+        except Exception as e:
+            traceback.print_exc()
+
+            def _fail(dt, err=str(e)):
+                try:
+                    popup.dismiss()
+                except Exception:
+                    pass
+                app._msg("Export Error", err)
+
+            Clock.schedule_once(_fail, 0)
+
+    threading.Thread(target=_worker, daemon=True).start()
+'''
+
+
+# ================================================================
+#  extensions/setting.py (v7: FIXED Row 0, Col 10, 1x2)
+# ================================================================
+SETTING_EXT_VERSION = "# EXT_SETTING_VERSION: 7"
+
+SETTING_EXT_CODE = r'''# EXT_SETTING_VERSION: 7
+"""
+extensions/setting.py -- Fixed Settings button (Row 0, Col 10, 1x2) & Settings screen.
 """
 
 import os
@@ -558,31 +995,33 @@ from kivy.metrics import dp
 ENABLED = True
 GRID = {
     "row": 0,
-    "col": 4,
+    "col": 10,
     "rowspan": 1,
     "colspan": 2,
 }
 
+PROTECTED_CORE = (
+    'setting.py',
+    'edit_ui.py',
+    'import_backup.py',
+    'export_backup.py',
+)
 
 NEW_EXTENSION_TEMPLATE = """# Custom APK Runner Extension
 from kivy.metrics import dp
 
 ENABLED = True
 GRID = {
-    "row": 1,         # Row 0 is top bar; cards start from Row 1
-    "col": 0,         # 0 to 5
-    "rowspan": 1,     # Height in rows (1, 2, 3...)
-    "colspan": 3,     # Width in columns (1 to 6)
+    "row": 2,         # Row 0 is top bar; cards start below
+    "col": 0,         # 0 to 11
+    "rowspan": 2,     # Height in rows (1, 2, 3...)
+    "colspan": 6,     # Width in columns (1 to 12)
 }
-
-# Optional hook: customize UI.py live before screen draws
-def on_before_render(app):
-    pass
 
 def build_widget(app):
     btn = app.make_button(
         text="My Tool",
-        font_size='16sp',
+        font_size='15sp',
         bold=True,
         bg_color=(0.15, 0.55, 0.75, 1),
         radius=dp(12),
@@ -594,18 +1033,17 @@ def build_widget(app):
 
 def build_widget(app):
     btn = app.make_button(
-        text="Settings",
-        font_size='16sp',
+        text="Set",
+        font_size='12sp',
         bold=True,
         bg_color=(0.1, 0.65, 0.95, 1),
-        radius=dp(14),
+        radius=dp(8),
     )
     btn.bind(on_release=lambda *a: open_settings_screen(app))
     return btn
 
 
 def open_ui_editor(app):
-    """Open UI.py directly in the in-app code editor."""
     ui_path = os.path.join(app.user_data_dir, "UI.py")
     try:
         with open(ui_path, 'r', encoding='utf-8') as f:
@@ -770,7 +1208,7 @@ def open_settings_screen(app):
     )
     b_reset_ui.bind(on_release=lambda *a: app._msg(
         "Reset UI.py?",
-        "Restore UI.py back to default theme and grid?",
+        "Restore UI.py back to default theme and 12-col grid?",
         [
             ("Cancel", None),
             ("Reset", lambda: (app.reset_default_ui(), app.show_home())),
@@ -783,7 +1221,6 @@ def open_settings_screen(app):
 
 
 def open_add_extension_popup(app, edit_filename=None, initial_code=None, target_dir=None):
-    """Popup to write or paste Python code for extensions/ or UI.py."""
     save_folder = target_dir or app.extensions_dir
     content = BoxLayout(orientation='vertical', padding=dp(10), spacing=dp(8))
 
@@ -919,7 +1356,7 @@ def open_add_extension_popup(app, edit_filename=None, initial_code=None, target_
         safe_fn = "".join(
             c if (c.isalnum() or c in '._-') else '_' for c in raw_name
         )
-        if safe_fn in ('setting.py', 'edit_ui.py') and not edit_filename:
+        if safe_fn in PROTECTED_CORE and not edit_filename:
             app._msg("Reserved Name", f"'{safe_fn}' is a core extension name.")
             return
 
@@ -960,7 +1397,6 @@ def open_add_extension_popup(app, edit_filename=None, initial_code=None, target_
 
 
 def open_manage_extensions(app):
-    """List UI.py and extensions in extensions/ folder to edit code or delete custom ones."""
     app.current_screen = 'ext_manager'
     Window.clearcolor = app.get_bg_color()
     app.root_layout.clear_widgets()
@@ -1018,7 +1454,7 @@ def open_manage_extensions(app):
         b_edit.bind(on_release=_edit_file)
         row.add_widget(b_edit)
 
-        is_protected = fname in ('setting.py', 'edit_ui.py') or fname.startswith('card_')
+        is_protected = fname in PROTECTED_CORE or fname.startswith('card_')
         if not is_protected:
             b_del = app.make_button(
                 text="Del",
@@ -1053,16 +1489,17 @@ def open_manage_extensions(app):
 
 
 # ================================================================
-#  extensions/edit_ui.py (v6: Standard TextInput for Full Backspace)
+#  extensions/edit_ui.py (v7: FIXED Row 0, Col 8, 1x2 + Dynamic COLS)
 # ================================================================
-EDIT_UI_EXT_VERSION = "# EXT_EDIT_UI_VERSION: 6"
+EDIT_UI_EXT_VERSION = "# EXT_EDIT_UI_VERSION: 7"
 
-EDIT_UI_EXT_CODE = r'''# EXT_EDIT_UI_VERSION: 6
+EDIT_UI_EXT_CODE = r'''# EXT_EDIT_UI_VERSION: 7
 """
-extensions/edit_ui.py -- Edit UI button & Card Size/Position/Code editor.
+extensions/edit_ui.py -- Fixed Edit UI button (Row 0, Col 8, 1x2) & Dynamic 12-Col Card Editor.
 """
 
 import os
+import sys
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.label import Label
@@ -1076,21 +1513,29 @@ from kivy.metrics import dp
 ENABLED = True
 GRID = {
     "row": 0,
-    "col": 2,
+    "col": 8,
     "rowspan": 1,
     "colspan": 2,
 }
 
 
+def _get_ui_cols():
+    ui_mod = sys.modules.get("UI")
+    try:
+        return max(1, int(getattr(ui_mod, "COLS", 12)))
+    except Exception:
+        return 12
+
+
 def build_widget(app):
     is_editing = bool(getattr(app, 'edit_ui_mode', False))
     btn = app.make_button(
-        text="Done UI" if is_editing else "Edit UI",
-        font_size='15sp',
+        text="Done" if is_editing else "Edit",
+        font_size='12sp',
         bold=True,
         color=(0, 0, 0, 1) if is_editing else (1, 1, 1, 1),
         bg_color=(0.39, 1.0, 0.85, 1) if is_editing else (0.25, 0.35, 0.55, 1),
-        radius=dp(14),
+        radius=dp(8),
     )
     def _toggle_edit(*a):
         app.edit_ui_mode = not getattr(app, 'edit_ui_mode', False)
@@ -1100,12 +1545,14 @@ def build_widget(app):
 
 
 def open_card_editor(app, pname):
-    """Edit profile card name, size (colspan x rowspan), grid position & code."""
+    cols = _get_ui_cols()
+    max_col_idx = cols - 1
+
     app.current_screen = 'edit_card'
     Window.clearcolor = app.get_bg_color()
 
     cfg = dict(app.settings['profiles'].get(pname, {}))
-    grid = dict(cfg.get('grid', {"row": 1, "col": 0, "rowspan": 1, "colspan": 3}))
+    grid = dict(cfg.get('grid', {"row": 1, "col": 0, "rowspan": 2, "colspan": 6}))
     disp_val = cfg.get('display_name', pname)
     vis_init = bool(cfg.get('visible', True))
     pin_init = bool(cfg.get('pinned', False))
@@ -1154,7 +1601,7 @@ def open_card_editor(app, pname):
     box.add_widget(h_title)
 
     lbl_meta = Label(
-        text=f"Ext: {card_ext_file}  |  Entry: {cur_entry}",
+        text=f"Ext: {card_ext_file}  |  Entry: {cur_entry}  |  Grid: {cols}C",
         font_size='12sp',
         color=(0.39, 1.0, 0.85, 1),
         size_hint_y=None,
@@ -1219,7 +1666,7 @@ def open_card_editor(app, pname):
     box.add_widget(name_row)
 
     lbl_grid = Label(
-        text="Grid Position & Card Size:",
+        text=f"{cols}-Column Grid Position & Card Size:",
         font_size='13sp',
         color=(0.75, 0.9, 1, 1),
         size_hint_y=None,
@@ -1273,37 +1720,37 @@ def open_card_editor(app, pname):
         row.add_widget(b_plus)
         return row, state, val_lbl
 
-    r_row, st_row, _ = make_stepper("Row (0+):", grid.get('row', 1), 0, 20)
+    r_row, st_row, _ = make_stepper("Row (0+):", grid.get('row', 1), 0, 40)
     box.add_widget(r_row)
 
     cs_holder = [None, None]
 
     def _on_col_changed(new_col):
-        max_w = 6 - new_col
+        max_w = cols - new_col
         if cs_holder[0] is not None and cs_holder[0][0] > max_w:
             cs_holder[0][0] = max_w
             cs_holder[1].text = str(max_w)
 
     r_col, st_col, _ = make_stepper(
-        "Start Column (0 - 5):", grid.get('col', 0), 0, 5, on_change=_on_col_changed
+        f"Start Column (0 - {max_col_idx}):", grid.get('col', 0), 0, max_col_idx, on_change=_on_col_changed
     )
     box.add_widget(r_col)
 
     def _on_width_changed(new_w):
-        max_w = 6 - st_col[0]
+        max_w = cols - st_col[0]
         if new_w > max_w:
             cs_holder[0][0] = max_w
             cs_holder[1].text = str(max_w)
 
     r_cs, st_cs, lbl_cs = make_stepper(
-        "Width Columns (1 - 6):", grid.get('colspan', 3), 1, 6, on_change=_on_width_changed
+        f"Width Columns (1 - {cols}):", grid.get('colspan', 6), 1, cols, on_change=_on_width_changed
     )
     cs_holder[0] = st_cs
     cs_holder[1] = lbl_cs
     _on_col_changed(st_col[0])
     box.add_widget(r_cs)
 
-    r_rs, st_rs, _ = make_stepper("Height Rows (1 - 6):", grid.get('rowspan', 1), 1, 6)
+    r_rs, st_rs, _ = make_stepper("Height Rows (1 - 12):", grid.get('rowspan', 2), 1, 12)
     box.add_widget(r_rs)
 
     def make_toggle(label_txt, init_active):
@@ -1352,8 +1799,8 @@ def open_card_editor(app, pname):
     saving = [False]
 
     def _commit(new_text, vis_v, pin_v, bg_v):
-        col_v = max(0, min(5, st_col[0]))
-        cs_v = max(1, min(6 - col_v, st_cs[0]))
+        col_v = max(0, min(max_col_idx, st_col[0]))
+        cs_v = max(1, min(cols - col_v, st_cs[0]))
         new_grid = {
             "row": max(0, st_row[0]),
             "col": col_v,
@@ -1435,7 +1882,7 @@ class RoundButton(ButtonBehavior, Label):
     def _upd(self, *a):
         self._r.pos = self.pos
         self._r.size = self.size
-        self.text_size = (max(1, self.width - dp(10)), max(1, self.height - dp(4)))
+        self.text_size = (max(1, self.width - dp(6)), max(1, self.height - dp(2)))
 
     def set_bg_color(self, rgba):
         self._c.rgba = rgba
@@ -1461,7 +1908,6 @@ class RunnerApp(App):
         return RoundButton(**kw)
 
     def get_bg_color(self):
-        """Read live BG_COLOR from UI.py so theme edits apply everywhere."""
         try:
             ui_mod = sys.modules.get("UI")
             if ui_mod and hasattr(ui_mod, "BG_COLOR"):
@@ -1469,6 +1915,15 @@ class RunnerApp(App):
         except Exception:
             pass
         return DEFAULT_BG_COLOR
+
+    def get_grid_cols(self):
+        try:
+            ui_mod = sys.modules.get("UI")
+            if ui_mod and hasattr(ui_mod, "COLS"):
+                return max(1, int(ui_mod.COLS))
+        except Exception:
+            pass
+        return 12
 
     def build(self):
         os.makedirs(self.user_data_dir, exist_ok=True)
@@ -1575,9 +2030,20 @@ class RunnerApp(App):
             EDIT_UI_EXT_VERSION,
             EDIT_UI_EXT_CODE,
         )
+        self._ensure_module_file(
+            os.path.join(self.extensions_dir, "import_backup.py"),
+            "import_backup",
+            IMPORT_EXT_VERSION,
+            IMPORT_EXT_CODE,
+        )
+        self._ensure_module_file(
+            os.path.join(self.extensions_dir, "export_backup.py"),
+            "export_backup",
+            EXPORT_EXT_VERSION,
+            EXPORT_EXT_CODE,
+        )
 
     def reset_default_ui(self):
-        """Restore UI.py back to default template if user wants to undo edits."""
         ui_path = os.path.join(self.user_data_dir, "UI.py")
         try:
             with open(ui_path, 'w', encoding='utf-8') as f:
@@ -1604,30 +2070,29 @@ class RunnerApp(App):
         return mod
 
     # ================================================================
-    #  PROFILE CARD EXTENSION GENERATOR (Smart 6-Col Slot Placement)
+    #  PROFILE CARD EXTENSION GENERATOR (Dynamic 12-Col Placement)
     # ================================================================
-    def _next_available_slot(self, colspan=3, rowspan=1):
+    def _next_available_slot(self, colspan=6, rowspan=2):
+        cols = self.get_grid_cols()
+        colspan = min(cols, colspan)
         occupied = set()
         for cfg in self.settings['profiles'].values():
             g = cfg.get('grid', {})
             r0 = int(g.get('row', 1))
             c0 = int(g.get('col', 0))
-            rs = max(1, int(g.get('rowspan', 1)))
-            cs = max(1, int(g.get('colspan', 3)))
+            rs = max(1, int(g.get('rowspan', 2)))
+            cs = max(1, int(g.get('colspan', 6)))
             for rr in range(r0, r0 + rs):
-                for cc in range(c0, min(6, c0 + cs)):
+                for cc in range(c0, min(cols, c0 + cs)):
                     occupied.add((rr, cc))
 
-        for r in range(1, 30):
-            for c in range(0, 6 - colspan + 1, colspan):
-                free = True
-                for rr in range(r, r + rowspan):
-                    for cc in range(c, c + colspan):
-                        if (rr, cc) in occupied:
-                            free = False
-                            break
-                    if not free:
-                        break
+        for r in range(1, 40):
+            for c in range(0, cols - colspan + 1, colspan):
+                free = all(
+                    (rr, cc) not in occupied
+                    for rr in range(r, r + rowspan)
+                    for cc in range(c, c + colspan)
+                )
                 if free:
                     return {"row": r, "col": c, "rowspan": rowspan, "colspan": colspan}
         return {"row": 1, "col": 0, "rowspan": rowspan, "colspan": colspan}
@@ -1639,16 +2104,17 @@ class RunnerApp(App):
         if pname not in self.settings['profiles']:
             return
         try:
+            cols = self.get_grid_cols()
             mod = self.get_extension_module(fname[:-3])
             cfg = self.settings['profiles'][pname]
             g = getattr(mod, 'GRID', None)
             if isinstance(g, dict):
-                col = max(0, min(5, int(g.get('col', 0))))
-                cs = max(1, min(6 - col, int(g.get('colspan', 3))))
+                col = max(0, min(cols - 1, int(g.get('col', 0))))
+                cs = max(1, min(cols - col, int(g.get('colspan', 6))))
                 cfg['grid'] = {
                     "row": max(0, int(g.get('row', 1))),
                     "col": col,
-                    "rowspan": max(1, int(g.get('rowspan', 1))),
+                    "rowspan": max(1, int(g.get('rowspan', 2))),
                     "colspan": cs,
                 }
             if getattr(mod, 'DISPLAY_NAME', None):
@@ -1664,8 +2130,9 @@ class RunnerApp(App):
             print(f"[card-sync] failed for {fname}: {e}")
 
     def _write_card_extension(self, pname, cfg):
+        cols = self.get_grid_cols()
         card_path = os.path.join(self.extensions_dir, f"card_{pname}.py")
-        g = cfg.get('grid', {"row": 1, "col": 0, "rowspan": 1, "colspan": 3})
+        g = cfg.get('grid', {"row": 1, "col": 0, "rowspan": 2, "colspan": 6})
         disp = cfg.get('display_name', pname)
         vis = bool(cfg.get('visible', True))
         pin = bool(cfg.get('pinned', False))
@@ -1673,9 +2140,9 @@ class RunnerApp(App):
         entry = cfg.get('entry_file', 'main.py')
 
         row_v = max(0, int(g.get('row', 1)))
-        col_v = max(0, min(5, int(g.get('col', 0))))
-        rs_v = max(1, int(g.get('rowspan', 1)))
-        cs_v = max(1, min(6 - col_v, int(g.get('colspan', 3))))
+        col_v = max(0, min(cols - 1, int(g.get('col', 0))))
+        rs_v = max(1, int(g.get('rowspan', 2)))
+        cs_v = max(1, min(cols - col_v, int(g.get('colspan', 6))))
 
         code = f'''# AUTO-GENERATED PROFILE CARD EXTENSION
 import os
@@ -1717,7 +2184,7 @@ def build_widget(app):
     if getattr(app, 'edit_ui_mode', False):
         text = (
             f"[EDIT] {{prefix}}{{DISPLAY_NAME}}\\n"
-            f"R{{GRID['row']}} C{{GRID['col']}}  |  {{GRID['colspan']}}x{{GRID['rowspan']}}"
+            f"R{{GRID['row']}} C{{GRID['col']}} | {{GRID['colspan']}}x{{GRID['rowspan']}}"
         )
         bg_col = (0.14, 0.52, 0.58, 1)
     else:
@@ -1726,7 +2193,7 @@ def build_widget(app):
 
     btn = app.make_button(
         text=text,
-        font_size='15sp',
+        font_size='14sp',
         bold=True,
         bg_color=bg_col,
         radius=dp(12),
@@ -1993,17 +2460,6 @@ def build_widget(app):
         registered = set(self.settings['profiles'].keys())
         changed = False
 
-        if self.settings.get('version', 0) < 4:
-            for pname, cfg in self.settings['profiles'].items():
-                g = cfg.get('grid')
-                if isinstance(g, dict):
-                    if g.get('zone') == 'body':
-                        g['row'] = int(g.get('row', 0)) + 1
-                    g.pop('zone', None)
-                    self._write_card_extension(pname, cfg)
-            self.settings['version'] = 4
-            changed = True
-
         for new in sorted(on_disk - registered):
             max_order = max(
                 [p.get('order', 0) for p in self.settings['profiles'].values()],
@@ -2011,7 +2467,7 @@ def build_widget(app):
             )
             p_root = self._locate_root(os.path.join(self.profiles_dir, new))
             entry = self._find_entry_file(p_root, pname=new)
-            slot = self._next_available_slot(colspan=3, rowspan=1)
+            slot = self._next_available_slot(colspan=6, rowspan=2)
             cfg = {
                 "display_name": new.replace('_', ' ').title(),
                 "entry_file": entry,
@@ -2024,7 +2480,9 @@ def build_widget(app):
                 "added_at": datetime.datetime.now().isoformat(),
             }
             self.settings['profiles'][new] = cfg
-            self._write_card_extension(new, cfg)
+            card_ext = os.path.join(self.extensions_dir, f"card_{new}.py")
+            if not os.path.exists(card_ext):
+                self._write_card_extension(new, cfg)
             changed = True
 
         for gone in registered - on_disk:
@@ -2045,7 +2503,7 @@ def build_widget(app):
                     cfg['entry_file'] = entry
                     changed = True
             if 'grid' not in cfg:
-                cfg['grid'] = self._next_available_slot(colspan=3, rowspan=1)
+                cfg['grid'] = self._next_available_slot(colspan=6, rowspan=2)
                 changed = True
             card_ext = os.path.join(self.extensions_dir, f"card_{pname}.py")
             if not os.path.exists(card_ext):
@@ -2107,7 +2565,7 @@ def build_widget(app):
         self.root_layout.add_widget(box)
 
     # ================================================================
-    #  REMOVE PROFILES SCREEN (Called from extensions/setting.py)
+    #  REMOVE PROFILES SCREEN
     # ================================================================
     def show_remove_profiles(self, *args):
         self._sync_profiles()
@@ -2251,7 +2709,7 @@ def build_widget(app):
         self.show_remove_profiles()
 
     # ================================================================
-    #  IMPORT FLOW (Creates unique profile + card_<name>.py extension)
+    #  IMPORT PROFILE FLOW (Safe 0.35s Resume Delay)
     # ================================================================
     def _pick_file(self, *args):
         if platform != 'android':
@@ -2276,7 +2734,7 @@ def build_widget(app):
                 uri = data.getData()
                 if uri is not None:
                     Clock.schedule_once(
-                        lambda dt, u=uri: self._import_uri(u), 0
+                        lambda dt, u=uri: self._import_uri(u), 0.35
                     )
 
         activity.bind(on_activity_result=on_result)
