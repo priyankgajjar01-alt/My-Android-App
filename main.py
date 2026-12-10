@@ -20,6 +20,11 @@ from kivy.base import ExceptionHandler, ExceptionManager
 from kivy.cache import Cache
 from kivy.factory import Factory
 from kivy.lang import Builder
+from kivy.lang import parser as kv_parser
+try:
+    from kivy.lang.builder import BuilderBase
+except Exception:
+    BuilderBase = None
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.label import Label
@@ -1337,14 +1342,19 @@ class RunnerApp(App):
         self.show_hidden = False
         self._picking_file = False
 
-        # Snapshots for 100% clean profile isolation & cache reset
+        # Immutable clean baseline (captured once before first profile runs)
+        self._baseline_taken = False
+        self._clean_builder_files = set()
+        self._clean_builder_rules = []
+        self._clean_builder_rulectx = set()
+        self._clean_builder_templates = {}
+        self._clean_global_idmap = {}
+        self._clean_kv_includes = []
+        self._clean_factory_classes = {}
+        self._clean_factory_attrs = set()
+
+        # Per-run runtime snapshots
         self._clock_events_before = set()
-        self._builder_files_before = set()
-        self._builder_rules_before = []
-        self._builder_rulectx_before = set()
-        self._builder_templates_before = {}
-        self._factory_classes_before = {}
-        self._factory_attrs_before = set()
         self._window_observers_before = {}
         self._softinput_before = ''
 
@@ -2184,8 +2194,134 @@ def build_widget(app):
         threading.Thread(target=worker, daemon=True).start()
 
     # ================================================================
-    #  STATE SNAPSHOT & COMPLETE CACHE CLEANUP HELPERS
+    #  CLEAN BASELINE & COMPLETE KIVY KV / FACTORY CACHE RESET
     # ================================================================
+    def _capture_clean_baseline_once(self):
+        """Capture clean Kivy Builder/Parser/Factory state ONCE before any profile runs."""
+        if self._baseline_taken:
+            return
+        self._baseline_taken = True
+        self._clean_builder_files = set(Builder.files)
+        self._clean_builder_rules = list(Builder.rules)
+        self._clean_builder_rulectx = (
+            set(Builder.rulectx.keys()) if hasattr(Builder, 'rulectx') else set()
+        )
+        self._clean_builder_templates = dict(Builder.templates)
+        self._clean_global_idmap = dict(getattr(kv_parser, 'global_idmap', {}))
+        self._clean_kv_includes = list(getattr(kv_parser, '__KV_INCLUDES__', []))
+        self._clean_factory_classes = {
+            k: dict(v) if isinstance(v, dict) else v
+            for k, v in Factory.classes.items()
+        }
+        self._clean_factory_attrs = set(Factory.__dict__.keys())
+
+    def _clear_kv_lang_cache(self):
+        """Wipe EVERY Kivy KV match cache (_match_cache, _match_name_cache, kv.lang)."""
+        try:
+            if hasattr(Builder, '_clear_matchcache'):
+                Builder._clear_matchcache()
+        except Exception:
+            pass
+        for attr in ('_match_cache', '_match_name_cache'):
+            try:
+                c = getattr(Builder, attr, None)
+                if isinstance(c, dict):
+                    c.clear()
+            except Exception:
+                pass
+            if BuilderBase is not None:
+                try:
+                    c2 = getattr(BuilderBase, attr, None)
+                    if isinstance(c2, dict):
+                        c2.clear()
+                except Exception:
+                    pass
+        try:
+            Cache.remove('kv.lang')
+        except Exception:
+            pass
+
+    def _reset_kivy_kv_and_factory_to_baseline(self, abs_root=None):
+        """Restore Kivy Builder, Parser, and Factory to clean pre-profile state."""
+        if not self._baseline_taken:
+            self._clear_kv_lang_cache()
+            return
+
+        # 1. Unload any KV files loaded after baseline
+        for kv_file in list(Builder.files):
+            try:
+                if (kv_file not in self._clean_builder_files
+                        or (abs_root and os.path.abspath(kv_file).startswith(abs_root))):
+                    Builder.unload_file(kv_file)
+            except Exception:
+                pass
+
+        if abs_root and os.path.isdir(abs_root):
+            for r_dir, _, files in os.walk(abs_root):
+                for fname in files:
+                    if fname.endswith('.kv'):
+                        try:
+                            Builder.unload_file(os.path.join(r_dir, fname))
+                        except Exception:
+                            pass
+
+        # 2. Restore exact clean Builder.files, rules, rulectx, templates
+        try:
+            Builder.files[:] = [
+                f for f in Builder.files if f in self._clean_builder_files
+            ]
+        except Exception:
+            pass
+
+        Builder.rules[:] = list(self._clean_builder_rules)
+
+        if hasattr(Builder, 'rulectx'):
+            for rule_key in list(Builder.rulectx.keys()):
+                if rule_key not in self._clean_builder_rulectx:
+                    Builder.rulectx.pop(rule_key, None)
+
+        Builder.templates.clear()
+        Builder.templates.update(self._clean_builder_templates)
+
+        # 3. Restore kv_parser.global_idmap (clears #:import and #:set) & __KV_INCLUDES__
+        try:
+            gmap = getattr(kv_parser, 'global_idmap', None)
+            if isinstance(gmap, dict) and self._clean_global_idmap:
+                gmap.clear()
+                gmap.update(self._clean_global_idmap)
+        except Exception:
+            pass
+
+        try:
+            inc = getattr(kv_parser, '__KV_INCLUDES__', None)
+            if isinstance(inc, list):
+                inc[:] = list(self._clean_kv_includes)
+        except Exception:
+            pass
+
+        # 4. Wipe ALL KV match caches (including _match_name_cache!)
+        self._clear_kv_lang_cache()
+
+        # 5. Deep-restore Factory.classes & delete cached Factory.<Widget> attributes
+        for cls_name in list(Factory.classes.keys()):
+            if cls_name not in self._clean_factory_classes:
+                try:
+                    Factory.unregister(cls_name)
+                except Exception:
+                    Factory.classes.pop(cls_name, None)
+            else:
+                orig = self._clean_factory_classes[cls_name]
+                Factory.classes[cls_name] = (
+                    dict(orig) if isinstance(orig, dict) else orig
+                )
+
+        for attr in list(Factory.__dict__.keys()):
+            if attr not in self._clean_factory_attrs:
+                try:
+                    delattr(Factory, attr)
+                except Exception:
+                    pass
+
     def _get_clock_events(self):
         events = set()
         try:
@@ -2245,11 +2381,15 @@ def build_widget(app):
         except Exception:
             pass
 
-    def _cancel_widget_animations(self, root_widget):
+    def _unbind_and_cancel_widgets(self, root_widget):
         try:
-            for w in root_widget.walk(restrict=True):
+            for w in list(root_widget.walk(restrict=True)):
                 try:
                     Animation.cancel_all(w)
+                except Exception:
+                    pass
+                try:
+                    Builder.unbind_widget(w.uid)
                 except Exception:
                     pass
         except Exception:
@@ -2265,18 +2405,6 @@ def build_widget(app):
                     ignore_errors=True
                 )
                 dirs.remove('__pycache__')
-
-    def _clear_kv_lang_cache(self):
-        """Wipe Kivy's internal kv.lang rule-match cache so profiles never bleed KV rules."""
-        try:
-            Cache.remove('kv.lang')
-        except Exception:
-            pass
-        if hasattr(Builder, '_match_cache'):
-            try:
-                Builder._match_cache.clear()
-            except Exception:
-                pass
 
     # ================================================================
     #  RUN PROFILE (Universal, Full-screen, Isolated & Crash-Guarded)
@@ -2297,6 +2425,12 @@ def build_widget(app):
         if self._active_profile_root or self.current_sub_app:
             self._cleanup_profile(self._active_profile_root)
 
+        # Capture clean Kivy baseline once before first profile ever executes
+        self._capture_clean_baseline_once()
+
+        # Always start from clean Kivy KV/Factory state (like a fresh process)
+        self._reset_kivy_kv_and_factory_to_baseline()
+
         pname = os.path.basename(profile_path)
         cfg = self.settings['profiles'].get(pname, {})
         root = os.path.abspath(self._locate_root(profile_path))
@@ -2308,22 +2442,9 @@ def build_widget(app):
         main_py = os.path.join(root, entry_name)
 
         self._clear_pycache(root)
-        self._clear_kv_lang_cache()
         importlib.invalidate_caches()
 
-        # Deep snapshots before profile loads ANY KV rule or Widget class
         self._clock_events_before = self._get_clock_events()
-        self._builder_files_before = set(Builder.files)
-        self._builder_rules_before = list(Builder.rules)
-        self._builder_rulectx_before = (
-            set(Builder.rulectx.keys()) if hasattr(Builder, 'rulectx') else set()
-        )
-        self._builder_templates_before = dict(Builder.templates)
-        self._factory_classes_before = {
-            k: dict(v) if isinstance(v, dict) else v
-            for k, v in Factory.classes.items()
-        }
-        self._factory_attrs_before = set(Factory.__dict__.keys())
         self._window_observers_before = self._snapshot_window_observers()
         self._softinput_before = getattr(Window, 'softinput_mode', '')
 
@@ -2461,9 +2582,11 @@ def build_widget(app):
         self.current_sub_app = None
         App._running_app = self
 
-        self._cancel_widget_animations(self.root_layout)
+        # Unbind KV handlers & cancel animations on all profile widgets
+        self._unbind_and_cancel_widgets(self.root_layout)
         for child in list(Window.children):
             if child is not self.root_layout:
+                self._unbind_and_cancel_widgets(child)
                 if isinstance(child, ModalView):
                     try:
                         child.dismiss()
@@ -2475,6 +2598,7 @@ def build_widget(app):
                     pass
         self.root_layout.clear_widgets()
 
+        # Cancel every Clock event created by the profile
         for ev in self._get_clock_events():
             if ev not in self._clock_events_before:
                 try:
@@ -2485,6 +2609,7 @@ def build_widget(app):
                     except Exception:
                         pass
 
+        # Restore Window listeners & defaults
         self._restore_window_observers()
         Window.clearcolor = DEFAULT_BG_COLOR
         try:
@@ -2514,65 +2639,10 @@ def build_widget(app):
             while abs_root in sys.path:
                 sys.path.remove(abs_root)
 
-            for kv_file in list(Builder.files):
-                try:
-                    if (kv_file not in self._builder_files_before
-                            or os.path.abspath(kv_file).startswith(abs_root)):
-                        Builder.unload_file(kv_file)
-                except Exception:
-                    pass
-
-            if os.path.isdir(abs_root):
-                for r_dir, _, files in os.walk(abs_root):
-                    for fname in files:
-                        if fname.endswith('.kv'):
-                            try:
-                                Builder.unload_file(os.path.join(r_dir, fname))
-                            except Exception:
-                                pass
-
             self._clear_pycache(abs_root)
 
-        # Restore Builder rules, rulectx, templates & wipe kv.lang match cache
-        if self._builder_rules_before:
-            Builder.rules[:] = self._builder_rules_before
-
-        if hasattr(Builder, 'rulectx'):
-            for rule_key in list(Builder.rulectx.keys()):
-                if rule_key not in self._builder_rulectx_before:
-                    Builder.rulectx.pop(rule_key, None)
-
-        if self._builder_templates_before is not None:
-            Builder.templates.clear()
-            Builder.templates.update(self._builder_templates_before)
-
-        self._clear_kv_lang_cache()
-
-        # Deep-restore Factory classes AND remove cached Factory.<WidgetName> attrs
-        if self._factory_classes_before:
-            for cls_name in list(Factory.classes.keys()):
-                if cls_name not in self._factory_classes_before:
-                    try:
-                        Factory.unregister(cls_name)
-                    except Exception:
-                        Factory.classes.pop(cls_name, None)
-                elif Factory.classes[cls_name] != self._factory_classes_before[cls_name]:
-                    orig = self._factory_classes_before[cls_name]
-                    Factory.classes[cls_name] = (
-                        dict(orig) if isinstance(orig, dict) else orig
-                    )
-                    if cls_name in Factory.__dict__:
-                        try:
-                            delattr(Factory, cls_name)
-                        except Exception:
-                            pass
-
-            for attr in list(Factory.__dict__.keys()):
-                if attr not in self._factory_attrs_before:
-                    try:
-                        delattr(Factory, attr)
-                    except Exception:
-                        pass
+        # Reset Builder, _match_name_cache, global_idmap & Factory to clean baseline
+        self._reset_kivy_kv_and_factory_to_baseline(abs_root)
 
         # Clear profile-loaded asset caches (keep defaulttheme intact)
         for cat in ('kv.image', 'kv.texture', 'kv.loader', 'kv.atlas'):
