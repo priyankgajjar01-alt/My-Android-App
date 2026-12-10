@@ -42,27 +42,71 @@ from kivy.utils import platform
 
 if platform == 'android':
     from jnius import autoclass
+    try:
+        from android.runnable import run_on_ui_thread as _run_on_ui_thread
+    except Exception:
+        _run_on_ui_thread = None
 
     # ================================================================
     #  GLOBAL ANDROID BACKSPACE FIX (Runner + ALL Imported Sub-Apps)
+    #  Keeps SDLActivity.mTextEdit populated with a non-empty buffer
+    #  and selection >= 32 so Android IME (Gboard) always dispatches
+    #  deleteSurroundingText / KEYCODE_DEL on pre-filled TextInputs.
     # ================================================================
+    def _sync_android_ime_buffer(ti):
+        if not getattr(ti, 'focus', False):
+            return
+        try:
+            cur_idx = int(ti.cursor_index()) if hasattr(ti, 'cursor_index') else len(ti.text or "")
+        except Exception:
+            cur_idx = len(ti.text or "")
+        target_pos = max(32, cur_idx + 16)
+        buf_len = target_pos + 32
+
+        def _ui_sync():
+            try:
+                SDLActivity = autoclass('org.libsdl.app.SDLActivity')
+                te = getattr(SDLActivity, 'mTextEdit', None)
+                if te is None:
+                    return
+                cur_len = te.length()
+                cur_sel = te.getSelectionStart()
+                if cur_len < target_pos + 8 or cur_sel < 16:
+                    JavaString = autoclass('java.lang.String')
+                    te.setText(JavaString(" " * buf_len))
+                    te.setSelection(target_pos)
+            except Exception:
+                pass
+
+        if _run_on_ui_thread is not None:
+            try:
+                _run_on_ui_thread(_ui_sync)()
+                return
+            except Exception:
+                pass
+        _ui_sync()
+
     _orig_ti_init = TextInput.__init__
     _orig_ti_show_kb = TextInput.show_keyboard
 
     def _patched_ti_init(self, **kwargs):
         kwargs['keyboard_suggestions'] = False
-        if kwargs.get('input_type', 'null') == 'text':
-            kwargs['input_type'] = 'null'
         _orig_ti_init(self, **kwargs)
         self.keyboard_suggestions = False
-        if getattr(self, 'input_type', 'null') == 'text':
-            self.input_type = 'null'
+        self.bind(
+            focus=lambda inst, val: Clock.schedule_once(
+                lambda dt: _sync_android_ime_buffer(inst), 0.08
+            ) if val else None,
+            text=lambda inst, val: _sync_android_ime_buffer(inst) if inst.focus else None,
+            cursor=lambda inst, val: _sync_android_ime_buffer(inst) if inst.focus else None,
+        )
 
     def _patched_ti_show_kb(self, *args, **kwargs):
         self.keyboard_suggestions = False
-        if getattr(self, 'input_type', 'null') == 'text':
-            self.input_type = 'null'
-        return _orig_ti_show_kb(self, *args, **kwargs)
+        res = _orig_ti_show_kb(self, *args, **kwargs)
+        Clock.schedule_once(lambda dt: _sync_android_ime_buffer(self), 0.06)
+        Clock.schedule_once(lambda dt: _sync_android_ime_buffer(self), 0.18)
+        return res
 
     TextInput.__init__ = _patched_ti_init
     TextInput.show_keyboard = _patched_ti_show_kb
@@ -370,7 +414,6 @@ def render_home(app):
     app._sync_profiles()
     exts = load_extensions(app.extensions_dir)
 
-    # Hook 1: Allow extensions to modify BG_COLOR, SHOW_GRID_ALWAYS, etc. before draw
     for fname, fpath, mod in exts:
         if getattr(mod, 'ENABLED', True) is False:
             continue
@@ -478,7 +521,6 @@ def render_home(app):
     grid_canvas.bind(size=_layout_grid)
     app.root_layout.add_widget(grid_canvas)
 
-    # Hook 2: Allow extensions to add custom canvas layers or widgets after render
     for fname, fpath, mod in exts:
         if getattr(mod, 'ENABLED', True) is False:
             continue
@@ -493,11 +535,11 @@ def render_home(app):
 
 
 # ================================================================
-#  extensions/setting.py (v5: Edit UI.py + Add/Manage Extensions)
+#  extensions/setting.py (v6: Standard TextInput for Full Backspace)
 # ================================================================
-SETTING_EXT_VERSION = "# EXT_SETTING_VERSION: 5"
+SETTING_EXT_VERSION = "# EXT_SETTING_VERSION: 6"
 
-SETTING_EXT_CODE = r'''# EXT_SETTING_VERSION: 5
+SETTING_EXT_CODE = r'''# EXT_SETTING_VERSION: 6
 """
 extensions/setting.py -- Settings button & screen (Import, Edit UI.py, Extensions, Remove).
 """
@@ -762,7 +804,6 @@ def open_add_extension_popup(app, edit_filename=None, initial_code=None, target_
         multiline=False,
         write_tab=False,
         keyboard_suggestions=False,
-        input_type='null',
         font_size='15sp',
         readonly=bool(edit_filename),
     )
@@ -825,7 +866,6 @@ def open_add_extension_popup(app, edit_filename=None, initial_code=None, target_
         multiline=True,
         write_tab=False,
         keyboard_suggestions=False,
-        input_type='null',
         font_size='13sp',
     )
     active_ti[0] = ti_code
@@ -942,7 +982,6 @@ def open_manage_extensions(app):
     lst = BoxLayout(orientation='vertical', spacing=dp(10), size_hint_y=None)
     lst.bind(minimum_height=lst.setter('height'))
 
-    # Top entry: Edit UI.py directly
     b_ui = app.make_button(
         text="Edit: UI.py (Main Screen & Grid)",
         font_size='15sp',
@@ -1014,11 +1053,11 @@ def open_manage_extensions(app):
 
 
 # ================================================================
-#  extensions/edit_ui.py (v5: Uses Dynamic UI BG Color + Card Editor)
+#  extensions/edit_ui.py (v6: Standard TextInput for Full Backspace)
 # ================================================================
-EDIT_UI_EXT_VERSION = "# EXT_EDIT_UI_VERSION: 5"
+EDIT_UI_EXT_VERSION = "# EXT_EDIT_UI_VERSION: 6"
 
-EDIT_UI_EXT_CODE = r'''# EXT_EDIT_UI_VERSION: 5
+EDIT_UI_EXT_CODE = r'''# EXT_EDIT_UI_VERSION: 6
 """
 extensions/edit_ui.py -- Edit UI button & Card Size/Position/Code editor.
 """
@@ -1143,7 +1182,6 @@ def open_card_editor(app, pname):
         multiline=False,
         write_tab=False,
         keyboard_suggestions=False,
-        input_type='null',
         font_size='16sp',
         padding=[dp(12), dp(12), dp(12), dp(12)],
     )
@@ -2027,7 +2065,6 @@ def build_widget(app):
             self._show_ui_recovery(traceback.format_exc())
 
     def _show_ui_recovery(self, tb_text):
-        """If user edits UI.py with an error, show safe Edit/Reset buttons instead of crashing."""
         self.current_screen = 'ui_error'
         Window.clearcolor = DEFAULT_BG_COLOR
         self.root_layout.clear_widgets()
