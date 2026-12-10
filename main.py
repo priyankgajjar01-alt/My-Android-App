@@ -40,8 +40,6 @@ if platform == 'android':
 
     # ================================================================
     #  GLOBAL ANDROID BACKSPACE FIX (Runner + ALL Imported Sub-Apps)
-    #  Disables Android IME composing/suggestions that break Backspace
-    #  on pre-filled TextInputs in Kivy SDL2.
     # ================================================================
     _orig_ti_init = TextInput.__init__
     _orig_ti_show_kb = TextInput.show_keyboard
@@ -602,7 +600,6 @@ def open_settings_screen(app):
     b_hid.bind(on_release=_toggle_hid)
     box.add_widget(b_hid)
 
-    # Optional: All Files Access (only if a sub-app needs external storage)
     has_all = app.permission.has_all_files_access()
     perm_txt = (
         "All Files Access: GRANTED"
@@ -622,7 +619,6 @@ def open_settings_screen(app):
     b_perm.bind(on_release=lambda *a: app.permission.request_all_files_access())
     box.add_widget(b_perm)
 
-    # Optional: BT / WiFi / Camera permissions (only when running hardware sub-apps)
     b_hw_perm = app.make_button(
         text="Optional Permissions (BT / WiFi / Cam)",
         font_size='15sp',
@@ -666,7 +662,6 @@ def open_add_extension_popup(app, edit_filename=None, initial_code=None):
     )
     fn_row.add_widget(ti_fname)
 
-    # Track last focused input so toolbar <- Backspace works on either field
     active_ti = [None]
 
     b_bksp = app.make_button(
@@ -1320,7 +1315,6 @@ class RunnerApp(App):
             if p not in sys.path:
                 sys.path.insert(0, p)
 
-        # ---- Auto-create / upgrade core modules (no forced BT/WiFi prompts) ----
         self.permission = self._ensure_module_file(
             os.path.join(self.user_data_dir, "permission.py"),
             "permission",
@@ -1329,7 +1323,6 @@ class RunnerApp(App):
         )
         self._ensure_core_ui_and_extensions()
 
-        # ---- Auto-create / load setting.json ----
         self.settings = self._load_settings()
         if self.settings.get('first_run'):
             self.settings['first_run'] = False
@@ -1344,16 +1337,17 @@ class RunnerApp(App):
         self.show_hidden = False
         self._picking_file = False
 
-        # Snapshots for complete profile cache cleanup
+        # Snapshots for 100% clean profile isolation & cache reset
         self._clock_events_before = set()
         self._builder_files_before = set()
         self._builder_rules_before = []
+        self._builder_rulectx_before = set()
         self._builder_templates_before = {}
         self._factory_classes_before = {}
+        self._factory_attrs_before = set()
         self._window_observers_before = {}
         self._softinput_before = ''
 
-        # ---- Install crash guard & System Back handler ----
         self._exc_handler = _RunnerExceptionHandler(self)
         ExceptionManager.add_handler(self._exc_handler)
         Window.bind(on_keyboard=self._on_keyboard)
@@ -1672,7 +1666,6 @@ def build_widget(app):
         return py_files[0] if py_files else None
 
     def _pick_profile_app_class(self, mod, main_py):
-        """Accurately pick the profile's own App subclass (never an unrelated class)."""
         own_apps = []
         any_apps = []
 
@@ -1690,7 +1683,6 @@ def build_widget(app):
         if not candidates:
             return None
 
-        # Prefer the class explicitly called via ClassName().run() in main_py
         try:
             with open(main_py, 'r', encoding='utf-8', errors='ignore') as f:
                 src = f.read()
@@ -2274,6 +2266,18 @@ def build_widget(app):
                 )
                 dirs.remove('__pycache__')
 
+    def _clear_kv_lang_cache(self):
+        """Wipe Kivy's internal kv.lang rule-match cache so profiles never bleed KV rules."""
+        try:
+            Cache.remove('kv.lang')
+        except Exception:
+            pass
+        if hasattr(Builder, '_match_cache'):
+            try:
+                Builder._match_cache.clear()
+            except Exception:
+                pass
+
     # ================================================================
     #  RUN PROFILE (Universal, Full-screen, Isolated & Crash-Guarded)
     # ================================================================
@@ -2304,13 +2308,22 @@ def build_widget(app):
         main_py = os.path.join(root, entry_name)
 
         self._clear_pycache(root)
+        self._clear_kv_lang_cache()
         importlib.invalidate_caches()
 
+        # Deep snapshots before profile loads ANY KV rule or Widget class
         self._clock_events_before = self._get_clock_events()
         self._builder_files_before = set(Builder.files)
         self._builder_rules_before = list(Builder.rules)
+        self._builder_rulectx_before = (
+            set(Builder.rulectx.keys()) if hasattr(Builder, 'rulectx') else set()
+        )
         self._builder_templates_before = dict(Builder.templates)
-        self._factory_classes_before = dict(Factory.classes)
+        self._factory_classes_before = {
+            k: dict(v) if isinstance(v, dict) else v
+            for k, v in Factory.classes.items()
+        }
+        self._factory_attrs_before = set(Factory.__dict__.keys())
         self._window_observers_before = self._snapshot_window_observers()
         self._softinput_before = getattr(Window, 'softinput_mode', '')
 
@@ -2518,18 +2531,24 @@ def build_widget(app):
                             except Exception:
                                 pass
 
-            if self._builder_rules_before:
-                Builder.rules[:] = self._builder_rules_before
-
-            if self._builder_templates_before is not None:
-                Builder.templates.clear()
-                Builder.templates.update(self._builder_templates_before)
-
-            if hasattr(Builder, '_match_cache'):
-                Builder._match_cache.clear()
-
             self._clear_pycache(abs_root)
 
+        # Restore Builder rules, rulectx, templates & wipe kv.lang match cache
+        if self._builder_rules_before:
+            Builder.rules[:] = self._builder_rules_before
+
+        if hasattr(Builder, 'rulectx'):
+            for rule_key in list(Builder.rulectx.keys()):
+                if rule_key not in self._builder_rulectx_before:
+                    Builder.rulectx.pop(rule_key, None)
+
+        if self._builder_templates_before is not None:
+            Builder.templates.clear()
+            Builder.templates.update(self._builder_templates_before)
+
+        self._clear_kv_lang_cache()
+
+        # Deep-restore Factory classes AND remove cached Factory.<WidgetName> attrs
         if self._factory_classes_before:
             for cls_name in list(Factory.classes.keys()):
                 if cls_name not in self._factory_classes_before:
@@ -2538,8 +2557,24 @@ def build_widget(app):
                     except Exception:
                         Factory.classes.pop(cls_name, None)
                 elif Factory.classes[cls_name] != self._factory_classes_before[cls_name]:
-                    Factory.classes[cls_name] = self._factory_classes_before[cls_name]
+                    orig = self._factory_classes_before[cls_name]
+                    Factory.classes[cls_name] = (
+                        dict(orig) if isinstance(orig, dict) else orig
+                    )
+                    if cls_name in Factory.__dict__:
+                        try:
+                            delattr(Factory, cls_name)
+                        except Exception:
+                            pass
 
+            for attr in list(Factory.__dict__.keys()):
+                if attr not in self._factory_attrs_before:
+                    try:
+                        delattr(Factory, attr)
+                    except Exception:
+                        pass
+
+        # Clear profile-loaded asset caches (keep defaulttheme intact)
         for cat in ('kv.image', 'kv.texture', 'kv.loader', 'kv.atlas'):
             try:
                 objs = getattr(Cache, '_objects', {}).get(cat, {})
