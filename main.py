@@ -67,7 +67,7 @@ if platform == 'android':
     TextInput.__init__ = _patched_ti_init
     TextInput.show_keyboard = _patched_ti_show_kb
 
-DEFAULT_BG_COLOR = (0, 0.12, 0.25, 1)
+DEFAULT_BG_COLOR = (0.0, 0.12, 0.25, 1.0)
 Window.clearcolor = DEFAULT_BG_COLOR
 
 
@@ -252,15 +252,15 @@ def check_all():
 
 
 # ================================================================
-#  UI.py CODE (Fixed Non-Scrollable 6-Column Invisible Grid)
+#  UI.py CODE (v5: Live-Editable Theme, Grid Lines & Extension Hooks)
 # ================================================================
-UI_MODULE_VERSION = "# UI_MODULE_VERSION: 4"
+UI_MODULE_VERSION = "# UI_MODULE_VERSION: 5"
 
-UI_MODULE_CODE = r'''# UI_MODULE_VERSION: 4
+UI_MODULE_CODE = r'''# UI_MODULE_VERSION: 5
 """
-UI.py -- Main Home Screen with FIXED (Non-Scrollable) 6-Column Invisible Grid.
-Every extension (setting.py, edit_ui.py, custom tools, and profile cards)
-supports full row, col (0-5), rowspan (1+), and colspan (1-6).
+UI.py -- Fully Customizable Main Screen (Edit directly inside APK Runner!).
+Change BG_COLOR, grid lines, columns, row height, or hook custom extensions
+without rebuilding the APK.
 """
 
 import os
@@ -277,10 +277,26 @@ from kivy.core.window import Window
 from kivy.metrics import dp
 
 
-COLS = 6
-ROW_HEIGHT = dp(64)   # Base height of 1 grid row (same as Settings button)
-PAD = dp(12)
-GAP = dp(8)
+# ================================================================
+#  LIVE UI SETTINGS (Edit in Settings -> Edit UI.py)
+# ================================================================
+# Pure Black + Cyan preset:
+#   BG_COLOR = (0.0, 0.0, 0.0, 1.0)
+#   GRID_LINE_COLOR = (0.39, 1.0, 0.85, 0.22)
+
+BG_COLOR = (0.0, 0.12, 0.25, 1.0)
+TITLE_TEXT = "APK Runner"
+TITLE_COLOR = (1.0, 1.0, 1.0, 1.0)
+ACCENT_COLOR = (0.39, 1.0, 0.85, 1.0)
+
+COLS = 6                                   # Number of columns (default 6)
+ROW_HEIGHT_DP = 64                         # 1 row height in dp
+PAD_DP = 12                                # Outer margin in dp
+GAP_DP = 8                                 # Space between grid cells in dp
+
+SHOW_GRID_ALWAYS = False                   # True = always show grid lines
+GRID_LINE_COLOR = (0.39, 1.0, 0.85, 0.18)  # Grid line RGBA color
+GRID_LINE_WIDTH = 1.0                      # Grid line thickness
 
 
 def load_extensions(extensions_dir):
@@ -308,47 +324,64 @@ def load_extensions(extensions_dir):
 
 
 def calc_cell_rect(area_width, area_height, row, col, rowspan=1, colspan=1):
-    """Convert (row, col, rowspan, colspan) on the 6-column grid into (x, y, w, h)."""
-    col = max(0, min(COLS - 1, int(col)))
-    colspan = max(1, min(COLS - col, int(colspan)))
+    """Convert (row, col, rowspan, colspan) on the grid into (x, y, w, h)."""
+    cols = max(1, int(COLS))
+    row_h = dp(ROW_HEIGHT_DP)
+    pad = dp(PAD_DP)
+    gap = dp(GAP_DP)
+
+    col = max(0, min(cols - 1, int(col)))
+    colspan = max(1, min(cols - col, int(colspan)))
     row = max(0, int(row))
     rowspan = max(1, int(rowspan))
 
-    usable_w = max(dp(60), area_width - (PAD * 2))
-    col_w = (usable_w - (COLS - 1) * GAP) / float(COLS)
+    usable_w = max(dp(60), area_width - (pad * 2))
+    col_w = (usable_w - (cols - 1) * gap) / float(cols)
 
-    w = colspan * col_w + (colspan - 1) * GAP
-    h = rowspan * ROW_HEIGHT + (rowspan - 1) * GAP
-    x = PAD + col * (col_w + GAP)
-    y = area_height - PAD - (row + rowspan) * ROW_HEIGHT - (row + rowspan - 1) * GAP
+    w = colspan * col_w + (colspan - 1) * gap
+    h = rowspan * row_h + (rowspan - 1) * gap
+    x = pad + col * (col_w + gap)
+    y = area_height - pad - (row + rowspan) * row_h - (row + rowspan - 1) * gap
     return x, y, w, h
 
 
 def _update_grid_overlay(overlay_group, width, height, total_rows, show_lines=False):
-    """Draw faint 6-column grid lines across the fixed screen when Edit UI is ON."""
+    """Draw grid lines across the screen when SHOW_GRID_ALWAYS or Edit UI is ON."""
     overlay_group.clear()
     if not show_lines or width <= 0 or height <= 0:
         return
-    overlay_group.add(Color(0.39, 1.0, 0.85, 0.18))
+    cols = max(1, int(COLS))
+    line_w = max(0.5, float(GRID_LINE_WIDTH))
+    overlay_group.add(Color(*GRID_LINE_COLOR))
     for r in range(total_rows):
-        for c in range(COLS):
+        for c in range(cols):
             gx, gy, gw, gh = calc_cell_rect(width, height, r, c, 1, 1)
-            overlay_group.add(Line(rectangle=(gx, gy, gw, gh), width=1))
+            overlay_group.add(Line(rectangle=(gx, gy, gw, gh), width=line_w))
 
 
 def render_home(app):
-    """Render APK Runner's fixed non-scrollable 6-column invisible grid screen."""
+    """Render APK Runner's customizable fixed grid screen + extension hooks."""
     app.current_screen = 'home'
-    Window.clearcolor = (0, 0.12, 0.25, 1)
     try:
         Window.softinput_mode = ''
     except Exception:
         pass
 
     app._sync_profiles()
-    app.root_layout.clear_widgets()
-
     exts = load_extensions(app.extensions_dir)
+
+    # Hook 1: Allow extensions to modify BG_COLOR, SHOW_GRID_ALWAYS, etc. before draw
+    for fname, fpath, mod in exts:
+        if getattr(mod, 'ENABLED', True) is False:
+            continue
+        if hasattr(mod, 'on_before_render'):
+            try:
+                mod.on_before_render(app)
+            except Exception as e:
+                print(f"[UI] on_before_render '{fname}' error: {e}")
+
+    Window.clearcolor = tuple(BG_COLOR)
+    app.root_layout.clear_widgets()
 
     grid_items = []
     has_non_core_item = False
@@ -378,12 +411,12 @@ def render_home(app):
     grid_overlay = InstructionGroup()
     grid_canvas.canvas.before.add(grid_overlay)
 
-    title_txt = "EDIT UI" if app.edit_ui_mode else "APK Runner"
+    title_txt = "EDIT UI" if app.edit_ui_mode else str(TITLE_TEXT)
     lbl_title = Label(
         text=title_txt,
         font_size='17sp' if app.edit_ui_mode else '19sp',
         bold=True,
-        color=(0.39, 1.0, 0.85, 1) if app.edit_ui_mode else (1, 1, 1, 1),
+        color=tuple(ACCENT_COLOR) if app.edit_ui_mode else tuple(TITLE_COLOR),
         halign='left',
         valign='middle',
         size_hint=(None, None),
@@ -408,15 +441,20 @@ def render_home(app):
     def _layout_grid(*a):
         bw_total = grid_canvas.width or Window.width
         bh_total = grid_canvas.height or Window.height
+        row_h = dp(ROW_HEIGHT_DP)
+        pad = dp(PAD_DP)
+        gap = dp(GAP_DP)
+        cols = max(1, int(COLS))
 
-        usable_h = max(ROW_HEIGHT, bh_total - (PAD * 2))
-        total_rows = max(4, int((usable_h + GAP) // (ROW_HEIGHT + GAP)))
+        usable_h = max(row_h, bh_total - (pad * 2))
+        total_rows = max(4, int((usable_h + gap) // (row_h + gap)))
+        show_lines = bool(SHOW_GRID_ALWAYS or app.edit_ui_mode)
 
         _update_grid_overlay(
-            grid_overlay, bw_total, bh_total, total_rows, show_lines=app.edit_ui_mode
+            grid_overlay, bw_total, bh_total, total_rows, show_lines=show_lines
         )
 
-        tx, ty, tw, th = calc_cell_rect(bw_total, bh_total, row=0, col=0, rowspan=1, colspan=2)
+        tx, ty, tw, th = calc_cell_rect(bw_total, bh_total, row=0, col=0, rowspan=1, colspan=min(2, cols))
         lbl_title.size = (tw, th)
         lbl_title.pos = (tx, ty)
 
@@ -433,24 +471,35 @@ def render_home(app):
             widget.pos = (cx, cy)
 
         if empty_lbl is not None:
-            ex, ey, ew, eh = calc_cell_rect(bw_total, bh_total, row=2, col=0, rowspan=2, colspan=6)
+            ex, ey, ew, eh = calc_cell_rect(bw_total, bh_total, row=2, col=0, rowspan=2, colspan=cols)
             empty_lbl.size = (ew, eh)
             empty_lbl.pos = (ex, ey)
 
     grid_canvas.bind(size=_layout_grid)
     app.root_layout.add_widget(grid_canvas)
+
+    # Hook 2: Allow extensions to add custom canvas layers or widgets after render
+    for fname, fpath, mod in exts:
+        if getattr(mod, 'ENABLED', True) is False:
+            continue
+        if hasattr(mod, 'on_after_render'):
+            try:
+                mod.on_after_render(app, grid_canvas)
+            except Exception as e:
+                print(f"[UI] on_after_render '{fname}' error: {e}")
+
     Clock.schedule_once(lambda dt: _layout_grid(), 0)
 '''
 
 
 # ================================================================
-#  extensions/setting.py (v4: Backspace-fixed Editor + Optional Perms)
+#  extensions/setting.py (v5: Edit UI.py + Add/Manage Extensions)
 # ================================================================
-SETTING_EXT_VERSION = "# EXT_SETTING_VERSION: 4"
+SETTING_EXT_VERSION = "# EXT_SETTING_VERSION: 5"
 
-SETTING_EXT_CODE = r'''# EXT_SETTING_VERSION: 4
+SETTING_EXT_CODE = r'''# EXT_SETTING_VERSION: 5
 """
-extensions/setting.py -- Settings button & screen (Import, Add Extension, Remove, Optional Perms).
+extensions/setting.py -- Settings button & screen (Import, Edit UI.py, Extensions, Remove).
 """
 
 import os
@@ -480,9 +529,13 @@ ENABLED = True
 GRID = {
     "row": 1,         # Row 0 is top bar; cards start from Row 1
     "col": 0,         # 0 to 5
-    "rowspan": 2,     # Height in rows (1, 2, 3...)
+    "rowspan": 1,     # Height in rows (1, 2, 3...)
     "colspan": 3,     # Width in columns (1 to 6)
 }
+
+# Optional hook: customize UI.py live before screen draws
+def on_before_render(app):
+    pass
 
 def build_widget(app):
     btn = app.make_button(
@@ -509,16 +562,32 @@ def build_widget(app):
     return btn
 
 
+def open_ui_editor(app):
+    """Open UI.py directly in the in-app code editor."""
+    ui_path = os.path.join(app.user_data_dir, "UI.py")
+    try:
+        with open(ui_path, 'r', encoding='utf-8') as f:
+            src = f.read()
+    except Exception:
+        src = ""
+    open_add_extension_popup(
+        app,
+        edit_filename="UI.py",
+        initial_code=src,
+        target_dir=app.user_data_dir,
+    )
+
+
 def open_settings_screen(app):
     app.current_screen = 'settings'
-    Window.clearcolor = (0, 0.12, 0.25, 1)
+    Window.clearcolor = app.get_bg_color()
     app.root_layout.clear_widgets()
 
     scroll = ScrollView()
     box = BoxLayout(
         orientation='vertical',
         padding=dp(18),
-        spacing=dp(14),
+        spacing=dp(12),
         size_hint_y=None,
     )
     box.bind(minimum_height=box.setter('height'))
@@ -528,7 +597,7 @@ def open_settings_screen(app):
         font_size='24sp',
         bold=True,
         size_hint_y=None,
-        height=dp(50),
+        height=dp(48),
         halign='left',
         valign='middle',
     )
@@ -540,19 +609,31 @@ def open_settings_screen(app):
         font_size='17sp',
         bold=True,
         size_hint_y=None,
-        height=dp(64),
+        height=dp(60),
         bg_color=(0.1, 0.65, 0.95, 1),
         radius=dp(16),
     )
     b_import.bind(on_release=app._pick_file)
     box.add_widget(b_import)
 
+    b_edit_ui_py = app.make_button(
+        text="Edit UI.py (Theme, BG & Grid)",
+        font_size='17sp',
+        bold=True,
+        size_hint_y=None,
+        height=dp(60),
+        bg_color=(0.16, 0.56, 0.72, 1),
+        radius=dp(16),
+    )
+    b_edit_ui_py.bind(on_release=lambda *a: open_ui_editor(app))
+    box.add_widget(b_edit_ui_py)
+
     b_add_ext = app.make_button(
         text="+ Add Extension (.py Code)",
         font_size='17sp',
         bold=True,
         size_hint_y=None,
-        height=dp(64),
+        height=dp(60),
         bg_color=(0.12, 0.68, 0.52, 1),
         radius=dp(16),
     )
@@ -564,7 +645,7 @@ def open_settings_screen(app):
         font_size='17sp',
         bold=True,
         size_hint_y=None,
-        height=dp(64),
+        height=dp(60),
         bg_color=(0.28, 0.36, 0.54, 1),
         radius=dp(16),
     )
@@ -576,7 +657,7 @@ def open_settings_screen(app):
         font_size='17sp',
         bold=True,
         size_hint_y=None,
-        height=dp(64),
+        height=dp(60),
         bg_color=(0.82, 0.22, 0.22, 1),
         radius=dp(16),
     )
@@ -592,10 +673,10 @@ def open_settings_screen(app):
     )
     b_hid = app.make_button(
         text=hid_lbl,
-        font_size='16sp',
+        font_size='15sp',
         bold=True,
         size_hint_y=None,
-        height=dp(58),
+        height=dp(54),
         bg_color=(0.32, 0.35, 0.48, 1),
         radius=dp(16),
     )
@@ -617,7 +698,7 @@ def open_settings_screen(app):
         font_size='15sp',
         bold=True,
         size_hint_y=None,
-        height=dp(56),
+        height=dp(54),
         bg_color=perm_bg,
         radius=dp(16),
     )
@@ -629,23 +710,43 @@ def open_settings_screen(app):
         font_size='15sp',
         bold=True,
         size_hint_y=None,
-        height=dp(56),
+        height=dp(54),
         bg_color=(0.24, 0.34, 0.48, 1),
         radius=dp(16),
     )
     b_hw_perm.bind(on_release=lambda *a: app.permission.request_all())
     box.add_widget(b_hw_perm)
 
+    b_reset_ui = app.make_button(
+        text="Reset UI.py to Default",
+        font_size='14sp',
+        bold=True,
+        size_hint_y=None,
+        height=dp(48),
+        bg_color=(0.42, 0.25, 0.28, 1),
+        radius=dp(14),
+    )
+    b_reset_ui.bind(on_release=lambda *a: app._msg(
+        "Reset UI.py?",
+        "Restore UI.py back to default theme and grid?",
+        [
+            ("Cancel", None),
+            ("Reset", lambda: (app.reset_default_ui(), app.show_home())),
+        ]
+    ))
+    box.add_widget(b_reset_ui)
+
     scroll.add_widget(box)
     app.root_layout.add_widget(scroll)
 
 
-def open_add_extension_popup(app, edit_filename=None, initial_code=None):
-    """Popup to write or paste Python extension code with Android Backspace fix."""
+def open_add_extension_popup(app, edit_filename=None, initial_code=None, target_dir=None):
+    """Popup to write or paste Python code for extensions/ or UI.py."""
+    save_folder = target_dir or app.extensions_dir
     content = BoxLayout(orientation='vertical', padding=dp(10), spacing=dp(8))
 
     lbl_fn = Label(
-        text="Extension File Name (e.g. custom_btn.py):",
+        text="File Name (e.g. custom_btn.py or UI.py):",
         font_size='13sp',
         size_hint_y=None,
         height=dp(22),
@@ -733,7 +834,7 @@ def open_add_extension_popup(app, edit_filename=None, initial_code=None):
     content.add_widget(ti_code)
 
     popup = Popup(
-        title="Edit Extension" if edit_filename else "Add Extension (.py)",
+        title=f"Edit {edit_filename}" if edit_filename else "Add Extension (.py)",
         content=content,
         size_hint=(0.96, 0.9),
         auto_dismiss=False,
@@ -757,7 +858,7 @@ def open_add_extension_popup(app, edit_filename=None, initial_code=None):
     btn_row.add_widget(b_cancel)
 
     b_save = app.make_button(
-        text="Save Extension",
+        text="Save & Apply",
         font_size='15sp',
         bold=True,
         bg_color=(0.15, 0.65, 0.3, 1),
@@ -771,7 +872,7 @@ def open_add_extension_popup(app, edit_filename=None, initial_code=None):
             return
         raw_name = (ti_fname.text or "").strip()
         if not raw_name:
-            app._msg("Error", "Please enter an extension file name.")
+            app._msg("Error", "Please enter a file name.")
             return
         if not raw_name.endswith('.py'):
             raw_name += '.py'
@@ -794,7 +895,7 @@ def open_add_extension_popup(app, edit_filename=None, initial_code=None):
         ti_code.focus = False
 
         def _finish(dt):
-            target_path = os.path.join(app.extensions_dir, safe_fn)
+            target_path = os.path.join(save_folder, safe_fn)
             try:
                 with open(target_path, 'w', encoding='utf-8') as f:
                     f.write(code_txt)
@@ -803,12 +904,12 @@ def open_add_extension_popup(app, edit_filename=None, initial_code=None):
                 app._msg("Save Failed", str(e))
                 return
 
-            if safe_fn.startswith('card_'):
+            if safe_fn.startswith('card_') and save_folder == app.extensions_dir:
                 app.sync_card_from_extension(safe_fn)
 
             popup.dismiss()
             app.show_home()
-            app._msg("Extension Saved", f"'{safe_fn}' updated on UI!")
+            app._msg("Applied", f"'{safe_fn}' saved & applied live!")
 
         Clock.schedule_once(_finish, 0.06)
 
@@ -819,14 +920,14 @@ def open_add_extension_popup(app, edit_filename=None, initial_code=None):
 
 
 def open_manage_extensions(app):
-    """List extensions in extensions/ folder to edit code or delete custom ones."""
+    """List UI.py and extensions in extensions/ folder to edit code or delete custom ones."""
     app.current_screen = 'ext_manager'
-    Window.clearcolor = (0, 0.12, 0.25, 1)
+    Window.clearcolor = app.get_bg_color()
     app.root_layout.clear_widgets()
 
     box = BoxLayout(orientation='vertical', padding=dp(16), spacing=dp(12))
     h_title = Label(
-        text="Manage Extensions",
+        text="Manage UI & Extensions",
         font_size='22sp',
         bold=True,
         size_hint_y=None,
@@ -840,6 +941,19 @@ def open_manage_extensions(app):
     scroll = ScrollView()
     lst = BoxLayout(orientation='vertical', spacing=dp(10), size_hint_y=None)
     lst.bind(minimum_height=lst.setter('height'))
+
+    # Top entry: Edit UI.py directly
+    b_ui = app.make_button(
+        text="Edit: UI.py (Main Screen & Grid)",
+        font_size='15sp',
+        bold=True,
+        size_hint_y=None,
+        height=dp(54),
+        bg_color=(0.16, 0.56, 0.72, 1),
+        radius=dp(12),
+    )
+    b_ui.bind(on_release=lambda *a: open_ui_editor(app))
+    lst.add_widget(b_ui)
 
     files = sorted(
         f for f in os.listdir(app.extensions_dir) if f.endswith('.py')
@@ -900,11 +1014,11 @@ def open_manage_extensions(app):
 
 
 # ================================================================
-#  extensions/edit_ui.py (v4: Backspace-fixed Name Input + Grid Size)
+#  extensions/edit_ui.py (v5: Uses Dynamic UI BG Color + Card Editor)
 # ================================================================
-EDIT_UI_EXT_VERSION = "# EXT_EDIT_UI_VERSION: 4"
+EDIT_UI_EXT_VERSION = "# EXT_EDIT_UI_VERSION: 5"
 
-EDIT_UI_EXT_CODE = r'''# EXT_EDIT_UI_VERSION: 4
+EDIT_UI_EXT_CODE = r'''# EXT_EDIT_UI_VERSION: 5
 """
 extensions/edit_ui.py -- Edit UI button & Card Size/Position/Code editor.
 """
@@ -949,7 +1063,7 @@ def build_widget(app):
 def open_card_editor(app, pname):
     """Edit profile card name, size (colspan x rowspan), grid position & code."""
     app.current_screen = 'edit_card'
-    Window.clearcolor = (0, 0.12, 0.25, 1)
+    Window.clearcolor = app.get_bg_color()
 
     cfg = dict(app.settings['profiles'].get(pname, {}))
     grid = dict(cfg.get('grid', {"row": 1, "col": 0, "rowspan": 1, "colspan": 3}))
@@ -1067,7 +1181,7 @@ def open_card_editor(app, pname):
     box.add_widget(name_row)
 
     lbl_grid = Label(
-        text="6-Column Grid Position & Card Size:",
+        text="Grid Position & Card Size:",
         font_size='13sp',
         color=(0.75, 0.9, 1, 1),
         size_hint_y=None,
@@ -1308,6 +1422,16 @@ class RunnerApp(App):
     def make_button(self, **kw):
         return RoundButton(**kw)
 
+    def get_bg_color(self):
+        """Read live BG_COLOR from UI.py so theme edits apply everywhere."""
+        try:
+            ui_mod = sys.modules.get("UI")
+            if ui_mod and hasattr(ui_mod, "BG_COLOR"):
+                return tuple(ui_mod.BG_COLOR)
+        except Exception:
+            pass
+        return DEFAULT_BG_COLOR
+
     def build(self):
         os.makedirs(self.user_data_dir, exist_ok=True)
         self.profiles_dir = os.path.join(self.user_data_dir, "profiles")
@@ -1413,6 +1537,15 @@ class RunnerApp(App):
             EDIT_UI_EXT_VERSION,
             EDIT_UI_EXT_CODE,
         )
+
+    def reset_default_ui(self):
+        """Restore UI.py back to default template if user wants to undo edits."""
+        ui_path = os.path.join(self.user_data_dir, "UI.py")
+        try:
+            with open(ui_path, 'w', encoding='utf-8') as f:
+                f.write(UI_MODULE_CODE)
+        except Exception as e:
+            print(f"[ui-reset] failed: {e}")
 
     def get_extension_module(self, mod_name):
         importlib.invalidate_caches()
@@ -1773,7 +1906,7 @@ def build_widget(app):
         if self.current_screen in ('remove', 'ext_manager'):
             self.get_extension_module("setting").open_settings_screen(self)
             return True
-        if self.current_screen in ('settings', 'edit_card'):
+        if self.current_screen in ('settings', 'edit_card', 'ui_error'):
             self.show_home()
             return True
 
@@ -1884,11 +2017,57 @@ def build_widget(app):
             self.save_settings()
 
     # ================================================================
-    #  HOME SCREEN (Delegated to UI.py)
+    #  HOME SCREEN (Delegated to UI.py + Safe Recovery Fallback)
     # ================================================================
     def show_home(self, *args):
-        ui_mod = self._load_ui_module()
-        ui_mod.render_home(self)
+        try:
+            ui_mod = self._load_ui_module()
+            ui_mod.render_home(self)
+        except Exception:
+            self._show_ui_recovery(traceback.format_exc())
+
+    def _show_ui_recovery(self, tb_text):
+        """If user edits UI.py with an error, show safe Edit/Reset buttons instead of crashing."""
+        self.current_screen = 'ui_error'
+        Window.clearcolor = DEFAULT_BG_COLOR
+        self.root_layout.clear_widgets()
+
+        box = BoxLayout(orientation='vertical', padding=dp(16), spacing=dp(10))
+        hdr = Label(
+            text="UI.py Error — Fix or Reset Default UI",
+            font_size='17sp', bold=True, color=(1, 0.55, 0.55, 1),
+            size_hint_y=None, height=dp(36),
+            halign='left', valign='middle',
+        )
+        hdr.bind(size=lambda l, *_: setattr(l, 'text_size', (l.width, l.height)))
+        box.add_widget(hdr)
+
+        btn_row = BoxLayout(size_hint_y=None, height=dp(50), spacing=dp(10))
+        b_edit = RoundButton(
+            text="Edit UI.py", font_size='15sp', bold=True,
+            bg_color=(0.16, 0.56, 0.72, 1), radius=dp(12),
+        )
+        b_edit.bind(on_release=lambda *a: self.get_extension_module("setting").open_ui_editor(self))
+        btn_row.add_widget(b_edit)
+
+        b_rst = RoundButton(
+            text="Reset Default UI", font_size='15sp', bold=True,
+            bg_color=(0.82, 0.22, 0.22, 1), radius=dp(12),
+        )
+        b_rst.bind(on_release=lambda *a: (self.reset_default_ui(), self.show_home()))
+        btn_row.add_widget(b_rst)
+        box.add_widget(btn_row)
+
+        scroll = ScrollView()
+        lbl = Label(
+            text=tb_text, size_hint_y=None, color=(1, 0.45, 0.45, 1),
+            halign='left', valign='top',
+        )
+        lbl.bind(width=lambda l, w: setattr(l, 'text_size', (w, None)))
+        lbl.bind(texture_size=lambda l, ts: setattr(l, 'height', ts[1]))
+        scroll.add_widget(lbl)
+        box.add_widget(scroll)
+        self.root_layout.add_widget(box)
 
     # ================================================================
     #  REMOVE PROFILES SCREEN (Called from extensions/setting.py)
@@ -1896,7 +2075,7 @@ def build_widget(app):
     def show_remove_profiles(self, *args):
         self._sync_profiles()
         self.current_screen = 'remove'
-        Window.clearcolor = DEFAULT_BG_COLOR
+        Window.clearcolor = self.get_bg_color()
         self.root_layout.clear_widgets()
         box = BoxLayout(orientation='vertical', padding=dp(16), spacing=dp(12))
 
@@ -2197,7 +2376,6 @@ def build_widget(app):
     #  CLEAN BASELINE & COMPLETE KIVY KV / PROXYAPP / FACTORY RESET
     # ================================================================
     def _reset_proxy_app(self):
-        """CRITICAL: Clear Kivy's ProxyApp._obj so KV 'app' always resolves to current App."""
         try:
             gmap = getattr(kv_parser, 'global_idmap', None)
             if isinstance(gmap, dict) and 'app' in gmap:
@@ -2210,7 +2388,6 @@ def build_widget(app):
             pass
 
     def _capture_clean_baseline_once(self):
-        """Capture clean Kivy Builder/Parser/Factory state ONCE before any profile runs."""
         if self._baseline_taken:
             return
         self._baseline_taken = True
@@ -2229,7 +2406,6 @@ def build_widget(app):
         self._clean_factory_attrs = set(Factory.__dict__.keys())
 
     def _clear_kv_lang_cache(self):
-        """Wipe EVERY Kivy KV match cache (_match_cache, _match_name_cache, kv.lang)."""
         try:
             if hasattr(Builder, '_clear_matchcache'):
                 Builder._clear_matchcache()
@@ -2255,14 +2431,12 @@ def build_widget(app):
             pass
 
     def _reset_kivy_kv_and_factory_to_baseline(self, abs_root=None):
-        """Restore Kivy Builder, Parser, ProxyApp, and Factory to clean pre-profile state."""
         self._reset_proxy_app()
 
         if not self._baseline_taken:
             self._clear_kv_lang_cache()
             return
 
-        # 1. Unload any KV files loaded after baseline
         for kv_file in list(Builder.files):
             try:
                 if (kv_file not in self._clean_builder_files
@@ -2280,7 +2454,6 @@ def build_widget(app):
                         except Exception:
                             pass
 
-        # 2. Restore exact clean Builder.files, rules, rulectx, templates
         try:
             Builder.files[:] = [
                 f for f in Builder.files if f in self._clean_builder_files
@@ -2298,7 +2471,6 @@ def build_widget(app):
         Builder.templates.clear()
         Builder.templates.update(self._clean_builder_templates)
 
-        # 3. Restore kv_parser.global_idmap (clears #:import / #:set) & reset ProxyApp._obj
         try:
             gmap = getattr(kv_parser, 'global_idmap', None)
             if isinstance(gmap, dict) and self._clean_global_idmap:
@@ -2315,10 +2487,8 @@ def build_widget(app):
         except Exception:
             pass
 
-        # 4. Wipe ALL KV match caches (including _match_name_cache)
         self._clear_kv_lang_cache()
 
-        # 5. Deep-restore Factory.classes & delete cached Factory.<Widget> attributes
         for cls_name in list(Factory.classes.keys()):
             if cls_name not in self._clean_factory_classes:
                 try:
@@ -2502,7 +2672,6 @@ def build_widget(app):
 
             self.current_sub_app = sub_app
             App._running_app = sub_app
-            # Force KV's ProxyApp to bind to this exact new sub_app
             self._reset_proxy_app()
 
             sub_app.stop = lambda *a, **kw: Clock.schedule_once(
@@ -2559,7 +2728,7 @@ def build_widget(app):
         self._cleanup_profile(root)
         self._active_profile_root = root
         self.current_screen = 'error'
-        Window.clearcolor = DEFAULT_BG_COLOR
+        Window.clearcolor = self.get_bg_color()
         self.root_layout.clear_widgets()
 
         box = BoxLayout(orientation='vertical', padding=dp(15), spacing=dp(10))
@@ -2630,7 +2799,7 @@ def build_widget(app):
                         pass
 
         self._restore_window_observers()
-        Window.clearcolor = DEFAULT_BG_COLOR
+        Window.clearcolor = self.get_bg_color()
         try:
             Window.softinput_mode = self._softinput_before
         except Exception:
