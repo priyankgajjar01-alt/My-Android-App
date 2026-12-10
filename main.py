@@ -2194,8 +2194,21 @@ def build_widget(app):
         threading.Thread(target=worker, daemon=True).start()
 
     # ================================================================
-    #  CLEAN BASELINE & COMPLETE KIVY KV / FACTORY CACHE RESET
+    #  CLEAN BASELINE & COMPLETE KIVY KV / PROXYAPP / FACTORY RESET
     # ================================================================
+    def _reset_proxy_app(self):
+        """CRITICAL: Clear Kivy's ProxyApp._obj so KV 'app' always resolves to current App."""
+        try:
+            gmap = getattr(kv_parser, 'global_idmap', None)
+            if isinstance(gmap, dict) and 'app' in gmap:
+                proxy = gmap['app']
+                try:
+                    object.__setattr__(proxy, '_obj', None)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
     def _capture_clean_baseline_once(self):
         """Capture clean Kivy Builder/Parser/Factory state ONCE before any profile runs."""
         if self._baseline_taken:
@@ -2242,7 +2255,9 @@ def build_widget(app):
             pass
 
     def _reset_kivy_kv_and_factory_to_baseline(self, abs_root=None):
-        """Restore Kivy Builder, Parser, and Factory to clean pre-profile state."""
+        """Restore Kivy Builder, Parser, ProxyApp, and Factory to clean pre-profile state."""
+        self._reset_proxy_app()
+
         if not self._baseline_taken:
             self._clear_kv_lang_cache()
             return
@@ -2283,7 +2298,7 @@ def build_widget(app):
         Builder.templates.clear()
         Builder.templates.update(self._clean_builder_templates)
 
-        # 3. Restore kv_parser.global_idmap (clears #:import and #:set) & __KV_INCLUDES__
+        # 3. Restore kv_parser.global_idmap (clears #:import / #:set) & reset ProxyApp._obj
         try:
             gmap = getattr(kv_parser, 'global_idmap', None)
             if isinstance(gmap, dict) and self._clean_global_idmap:
@@ -2291,6 +2306,7 @@ def build_widget(app):
                 gmap.update(self._clean_global_idmap)
         except Exception:
             pass
+        self._reset_proxy_app()
 
         try:
             inc = getattr(kv_parser, '__KV_INCLUDES__', None)
@@ -2299,7 +2315,7 @@ def build_widget(app):
         except Exception:
             pass
 
-        # 4. Wipe ALL KV match caches (including _match_name_cache!)
+        # 4. Wipe ALL KV match caches (including _match_name_cache)
         self._clear_kv_lang_cache()
 
         # 5. Deep-restore Factory.classes & delete cached Factory.<Widget> attributes
@@ -2425,10 +2441,7 @@ def build_widget(app):
         if self._active_profile_root or self.current_sub_app:
             self._cleanup_profile(self._active_profile_root)
 
-        # Capture clean Kivy baseline once before first profile ever executes
         self._capture_clean_baseline_once()
-
-        # Always start from clean Kivy KV/Factory state (like a fresh process)
         self._reset_kivy_kv_and_factory_to_baseline()
 
         pname = os.path.basename(profile_path)
@@ -2489,6 +2502,8 @@ def build_widget(app):
 
             self.current_sub_app = sub_app
             App._running_app = sub_app
+            # Force KV's ProxyApp to bind to this exact new sub_app
+            self._reset_proxy_app()
 
             sub_app.stop = lambda *a, **kw: Clock.schedule_once(
                 lambda dt: self.stop_profile(root), 0
@@ -2570,9 +2585,15 @@ def build_widget(app):
 
     def _cleanup_profile(self, profile_path):
         if self.current_sub_app is not None:
-            if hasattr(self.current_sub_app, 'on_stop'):
-                try:
+            try:
+                if hasattr(self.current_sub_app, 'dispatch'):
+                    self.current_sub_app.dispatch('on_stop')
+                elif hasattr(self.current_sub_app, 'on_stop'):
                     self.current_sub_app.on_stop()
+            except Exception:
+                try:
+                    if hasattr(self.current_sub_app, 'on_stop'):
+                        self.current_sub_app.on_stop()
                 except Exception:
                     pass
             try:
@@ -2581,8 +2602,8 @@ def build_widget(app):
                 pass
         self.current_sub_app = None
         App._running_app = self
+        self._reset_proxy_app()
 
-        # Unbind KV handlers & cancel animations on all profile widgets
         self._unbind_and_cancel_widgets(self.root_layout)
         for child in list(Window.children):
             if child is not self.root_layout:
@@ -2598,7 +2619,6 @@ def build_widget(app):
                     pass
         self.root_layout.clear_widgets()
 
-        # Cancel every Clock event created by the profile
         for ev in self._get_clock_events():
             if ev not in self._clock_events_before:
                 try:
@@ -2609,7 +2629,6 @@ def build_widget(app):
                     except Exception:
                         pass
 
-        # Restore Window listeners & defaults
         self._restore_window_observers()
         Window.clearcolor = DEFAULT_BG_COLOR
         try:
@@ -2641,10 +2660,8 @@ def build_widget(app):
 
             self._clear_pycache(abs_root)
 
-        # Reset Builder, _match_name_cache, global_idmap & Factory to clean baseline
         self._reset_kivy_kv_and_factory_to_baseline(abs_root)
 
-        # Clear profile-loaded asset caches (keep defaulttheme intact)
         for cat in ('kv.image', 'kv.texture', 'kv.loader', 'kv.atlas'):
             try:
                 objs = getattr(Cache, '_objects', {}).get(cat, {})
