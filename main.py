@@ -114,7 +114,7 @@ if platform == 'android':
     TextInput.__init__ = _patched_ti_init
     TextInput.show_keyboard = _patched_ti_show_kb
 
-DEFAULT_BG_COLOR = (0.0, 0.12, 0.25, 1.0)
+DEFAULT_BG_COLOR = (0.0, 0.0, 0.0, 1.0)
 Window.clearcolor = DEFAULT_BG_COLOR
 
 CORE_EXTENSIONS = (
@@ -130,7 +130,7 @@ CORE_EXTENSIONS = (
 # ================================================================
 DEFAULT_SETTINGS = {
     "version": 5,
-    "theme": "navy",
+    "theme": "black",
     "first_run": True,
     "last_profile": None,
     "profiles": {},
@@ -305,13 +305,13 @@ def check_all():
 
 
 # ================================================================
-#  UI.py CODE (v6: 12 Columns x 32dp Row Height + Live Hooks)
+#  UI.py CODE (v8: Pure Black BG + 12C x 32dp + 0.45s Row-by-Row Redraw)
 # ================================================================
-UI_MODULE_VERSION = "# UI_MODULE_VERSION: 6"
+UI_MODULE_VERSION = "# UI_MODULE_VERSION: 8"
 
-UI_MODULE_CODE = r'''# UI_MODULE_VERSION: 6
+UI_MODULE_CODE = r'''# UI_MODULE_VERSION: 8
 """
-UI.py -- Fully Customizable Main Screen (12 Columns x 32dp Row Height).
+UI.py -- Pure Black Background + 12 Columns x 32dp + 0.45s Row-by-Row GPU-Safe Redraw.
 """
 
 import os
@@ -331,7 +331,7 @@ from kivy.metrics import dp
 # ================================================================
 #  LIVE UI SETTINGS (Edit in Settings -> Edit UI.py)
 # ================================================================
-BG_COLOR = (0.0, 0.12, 0.25, 1.0)
+BG_COLOR = (0.0, 0.0, 0.0, 1.0)            # Pure Black Background
 TITLE_TEXT = "APK"
 TITLE_COLOR = (1.0, 1.0, 1.0, 1.0)
 ACCENT_COLOR = (0.39, 1.0, 0.85, 1.0)
@@ -341,8 +341,11 @@ ROW_HEIGHT_DP = 32                         # 32dp per row
 PAD_DP = 10                                # Outer margin in dp
 GAP_DP = 6                                 # Space between grid cells in dp
 
+ROW_REDRAW_TOTAL_SEC = 0.45                # Badhi rows total 0.45s ma redraw thase
+MAX_ROW_GAP_SEC = 0.12                     # Ochi rows hoy to ek row vachhe max gap
+
 SHOW_GRID_ALWAYS = False                   # True = always show grid lines
-GRID_LINE_COLOR = (0.39, 1.0, 0.85, 0.18)  # Grid line RGBA color
+GRID_LINE_COLOR = (0.39, 1.0, 0.85, 0.22)  # Grid line RGBA color
 GRID_LINE_WIDTH = 1.0                      # Grid line thickness
 
 CORE_EXT_NAMES = (
@@ -351,6 +354,16 @@ CORE_EXT_NAMES = (
     'import_backup.py',
     'export_backup.py',
 )
+
+
+def cancel_row_redraw(app):
+    """Cancel any pending progressive row draws if screen changes or pauses."""
+    for ev in getattr(app, '_row_draw_events', []):
+        try:
+            ev.cancel()
+        except Exception:
+            pass
+    app._row_draw_events = []
 
 
 def load_extensions(extensions_dir):
@@ -411,6 +424,7 @@ def _update_grid_overlay(overlay_group, width, height, total_rows, show_lines=Fa
 
 
 def render_home(app):
+    cancel_row_redraw(app)
     app.current_screen = 'home'
     try:
         Window.softinput_mode = ''
@@ -432,7 +446,8 @@ def render_home(app):
     Window.clearcolor = tuple(BG_COLOR)
     app.root_layout.clear_widgets()
 
-    grid_items = []
+    # Group extension specs by row (widgets build row-by-row -> zero GPU spike)
+    rows_map = {}
     has_non_core_item = False
 
     for fname, fpath, mod in exts:
@@ -444,17 +459,10 @@ def render_home(app):
             continue
 
         grid = dict(getattr(mod, 'GRID', {}) or {})
-        try:
-            widget = mod.build_widget(app)
-            if widget is None:
-                continue
-            widget.size_hint = (None, None)
-            grid_items.append((widget, grid))
-            if fname not in CORE_EXT_NAMES:
-                has_non_core_item = True
-        except Exception as e:
-            print(f"[UI] Extension '{fname}' build error: {e}")
-            traceback.print_exc()
+        r_num = max(0, int(grid.get('row', 1)))
+        rows_map.setdefault(r_num, []).append((fname, mod, grid))
+        if fname not in CORE_EXT_NAMES:
+            has_non_core_item = True
 
     grid_canvas = RelativeLayout(size_hint=(1, 1))
     grid_overlay = InstructionGroup()
@@ -473,19 +481,30 @@ def render_home(app):
     lbl_title.bind(size=lambda l, *_: setattr(l, 'text_size', (l.width, l.height)))
     grid_canvas.add_widget(lbl_title)
 
-    for w, _ in grid_items:
-        grid_canvas.add_widget(w)
-
     empty_lbl = None
     if not has_non_core_item:
         empty_lbl = Label(
-            text="No Profiles Installed.\nTap Settings -> + Import Profile.",
+            text="No Profiles Installed.\nTap Set -> + Import Profile.",
             halign='center',
             valign='middle',
             size_hint=(None, None),
         )
         empty_lbl.bind(size=lambda l, *_: setattr(l, 'text_size', (l.width, l.height)))
         grid_canvas.add_widget(empty_lbl)
+
+    placed_items = []
+
+    def _place_widget(widget, grid, bw_total, bh_total):
+        cx, cy, cw, ch = calc_cell_rect(
+            bw_total,
+            bh_total,
+            row=grid.get('row', 1),
+            col=grid.get('col', 0),
+            rowspan=grid.get('rowspan', 2),
+            colspan=grid.get('colspan', 6),
+        )
+        widget.size = (cw, ch)
+        widget.pos = (cx, cy)
 
     def _layout_grid(*a):
         bw_total = grid_canvas.width or Window.width
@@ -503,29 +522,66 @@ def render_home(app):
             grid_overlay, bw_total, bh_total, total_rows, show_lines=show_lines
         )
 
-        tx, ty, tw, th = calc_cell_rect(bw_total, bh_total, row=0, col=0, rowspan=1, colspan=min(2, cols))
+        tx, ty, tw, th = calc_cell_rect(
+            bw_total, bh_total, row=0, col=0, rowspan=1, colspan=min(2, cols)
+        )
         lbl_title.size = (tw, th)
         lbl_title.pos = (tx, ty)
 
-        for widget, grid in grid_items:
-            cx, cy, cw, ch = calc_cell_rect(
-                bw_total,
-                bh_total,
-                row=grid.get('row', 1),
-                col=grid.get('col', 0),
-                rowspan=grid.get('rowspan', 2),
-                colspan=grid.get('colspan', 6),
-            )
-            widget.size = (cw, ch)
-            widget.pos = (cx, cy)
+        for widget, grid in placed_items:
+            _place_widget(widget, grid, bw_total, bh_total)
 
         if empty_lbl is not None:
-            ex, ey, ew, eh = calc_cell_rect(bw_total, bh_total, row=3, col=0, rowspan=3, colspan=cols)
+            ex, ey, ew, eh = calc_cell_rect(
+                bw_total, bh_total, row=3, col=0, rowspan=3, colspan=cols
+            )
             empty_lbl.size = (ew, eh)
             empty_lbl.pos = (ex, ey)
 
     grid_canvas.bind(size=_layout_grid)
     app.root_layout.add_widget(grid_canvas)
+
+    def _draw_single_row(row_items):
+        # Abort safely if user switched screen or app paused mid-draw
+        if app.current_screen != 'home' or grid_canvas.parent is None:
+            return
+        bw_total = grid_canvas.width or Window.width
+        bh_total = grid_canvas.height or Window.height
+
+        for fname, mod, grid in row_items:
+            try:
+                widget = mod.build_widget(app)
+                if widget is None:
+                    continue
+                widget.size_hint = (None, None)
+                _place_widget(widget, grid, bw_total, bh_total)
+                grid_canvas.add_widget(widget)
+                placed_items.append((widget, grid))
+            except Exception as e:
+                print(f"[UI] Extension '{fname}' build error: {e}")
+                traceback.print_exc()
+
+        grid_canvas.canvas.ask_update()
+
+    # Schedule Row 0 -> Row 1 -> Row 2 ... evenly across 0.45s
+    sorted_rows = sorted(rows_map.keys())
+    num_rows = len(sorted_rows)
+    if num_rows > 1:
+        step_sec = min(MAX_ROW_GAP_SEC, float(ROW_REDRAW_TOTAL_SEC) / float(num_rows - 1))
+    else:
+        step_sec = 0.0
+
+    # Base frame: lay out title & grid overlay first
+    Clock.schedule_once(lambda dt: _layout_grid(), 0)
+
+    for idx, r_num in enumerate(sorted_rows):
+        row_items = rows_map[r_num]
+        delay = round(idx * step_sec, 4)
+        if delay <= 0.0:
+            ev = Clock.schedule_once(lambda dt, items=row_items: _draw_single_row(items), 0)
+        else:
+            ev = Clock.schedule_once(lambda dt, items=row_items: _draw_single_row(items), delay)
+        app._row_draw_events.append(ev)
 
     for fname, fpath, mod in exts:
         if getattr(mod, 'ENABLED', True) is False:
@@ -535,18 +591,16 @@ def render_home(app):
                 mod.on_after_render(app, grid_canvas)
             except Exception as e:
                 print(f"[UI] on_after_render '{fname}' error: {e}")
-
-    Clock.schedule_once(lambda dt: _layout_grid(), 0)
 '''
 
 
 # ================================================================
-#  extensions/import_backup.py (FIXED: Row 0, Col 2, 1x2)
-#  Restores ONLY profiles/ & user extensions/ (No Black Screen)
+#  extensions/import_backup.py (v2: FIXED Row 0, Col 2, 1x2)
+#  Restores ONLY profiles/ & user extensions/ (0.45s Safe Delay)
 # ================================================================
-IMPORT_EXT_VERSION = "# EXT_IMPORT_VERSION: 1"
+IMPORT_EXT_VERSION = "# EXT_IMPORT_VERSION: 2"
 
-IMPORT_EXT_CODE = r'''# EXT_IMPORT_VERSION: 1
+IMPORT_EXT_CODE = r'''# EXT_IMPORT_VERSION: 2
 """
 extensions/import_backup.py -- Fixed Top Bar Import Backup Button (Row 0, Col 2, 1x2).
 Restores ONLY profiles/ and user extensions/ from ZIP without touching UI.py or core buttons.
@@ -633,8 +687,8 @@ def pick_backup_zip(app):
         if res == -1 and data is not None:
             uri = data.getData()
             if uri is not None:
-                # 0.35s delay lets Android OpenGL surface resume cleanly (fixes black screen)
-                Clock.schedule_once(lambda dt, u=uri: _start_restore(app, u), 0.35)
+                # 0.45s delay: runs cleanly AFTER resume redraw begins
+                Clock.schedule_once(lambda dt, u=uri: _start_restore(app, u), 0.45)
 
     activity.bind(on_activity_result=on_result)
     try:
@@ -704,7 +758,6 @@ def _start_restore(app, uri):
                     m for m in zf.infolist()
                     if not m.is_dir() and not m.filename.startswith("__MACOSX/")
                 ]
-                # Filter ONLY profiles/ and user extensions/ (NEVER overwrite UI.py or core buttons)
                 valid_members = []
                 for m in members:
                     norm_rel = os.path.normpath(m.filename).replace("\\", "/")
@@ -754,7 +807,6 @@ def _start_restore(app, uri):
                 except Exception:
                     pass
                 app._sync_profiles()
-                # Sync restored card positions/names from extensions/card_*.py
                 try:
                     for fn in os.listdir(app.extensions_dir):
                         if fn.startswith("card_") and fn.endswith(".py"):
@@ -793,7 +845,7 @@ def _start_restore(app, uri):
 
 
 # ================================================================
-#  extensions/export_backup.py (FIXED: Row 0, Col 5, 1x2)
+#  extensions/export_backup.py (v1: FIXED Row 0, Col 5, 1x2)
 #  Exports ONLY profiles/ & user extensions/ to Download/ (.zip)
 # ================================================================
 EXPORT_EXT_VERSION = "# EXT_EXPORT_VERSION: 1"
@@ -1208,7 +1260,7 @@ def open_settings_screen(app):
     )
     b_reset_ui.bind(on_release=lambda *a: app._msg(
         "Reset UI.py?",
-        "Restore UI.py back to default theme and 12-col grid?",
+        "Restore UI.py back to default black theme and 12-col grid?",
         [
             ("Cancel", None),
             ("Reset", lambda: (app.reset_default_ui(), app.show_home())),
@@ -1889,9 +1941,13 @@ class RoundButton(ButtonBehavior, Label):
 
 
 # ================================================================
-#  Runner App (Pure Universal Sub-App Container + Extension Host)
+#  Runner App (Pure Universal Sub-App Container + GPU-Safe Redraw)
 # ================================================================
 class RunnerApp(App):
+    GFX_BOOT_DELAY = 0.10    # Surface settle (0.10s) -> 0.45s row-by-row draw
+    GFX_RESUME_DELAY = 0.15  # Recents settle (0.15s) -> 0.45s row-by-row draw
+    GFX_VERIFY_DELAY = 0.65  # Post row-redraw light safety check
+
     _TRACKED_WINDOW_EVENTS = (
         'on_keyboard',
         'on_key_down',
@@ -1959,6 +2015,14 @@ class RunnerApp(App):
         self.show_hidden = False
         self._picking_file = False
 
+        # GPU-Safe Pause/Resume & Row-by-Row Graphics State
+        self._gfx_cleared = False
+        self._paused_screen = None
+        self._paused_profile_widget = None
+        self._gfx_resume_ev = None
+        self._gfx_verify_ev = None
+        self._row_draw_events = []
+
         # Immutable clean baseline (captured once before first profile runs)
         self._baseline_taken = False
         self._clean_builder_files = set()
@@ -1978,10 +2042,152 @@ class RunnerApp(App):
         self._exc_handler = _RunnerExceptionHandler(self)
         ExceptionManager.add_handler(self._exc_handler)
         Window.bind(on_keyboard=self._on_keyboard)
+        try:
+            Window.bind(on_restore=self._on_gl_restore)
+        except Exception:
+            pass
 
+        Window.clearcolor = self.get_bg_color()
         self.root_layout = BoxLayout(orientation='vertical')
-        self.show_home()
+
+        # Safe delayed first render -> triggers 0.45s row-by-row draw
+        self._gfx_resume_ev = Clock.schedule_once(self._boot_render, self.GFX_BOOT_DELAY)
         return self.root_layout
+
+    # ================================================================
+    #  GPU-SAFE GRAPHICS CLEAR & ROW-BY-ROW REDRAW ENGINE
+    # ================================================================
+    def _cancel_gfx_timers(self):
+        if self._gfx_resume_ev is not None:
+            try:
+                self._gfx_resume_ev.cancel()
+            except Exception:
+                pass
+            self._gfx_resume_ev = None
+        if self._gfx_verify_ev is not None:
+            try:
+                self._gfx_verify_ev.cancel()
+            except Exception:
+                pass
+            self._gfx_verify_ev = None
+        for ev in getattr(self, '_row_draw_events', []):
+            try:
+                ev.cancel()
+            except Exception:
+                pass
+        self._row_draw_events = []
+
+    def _has_open_modal(self):
+        try:
+            return any(isinstance(c, ModalView) for c in Window.children)
+        except Exception:
+            return False
+
+    def _boot_render(self, dt=0):
+        self._gfx_resume_ev = None
+        try:
+            if hasattr(Window, 'update_viewport'):
+                Window.update_viewport()
+        except Exception:
+            pass
+        self.show_home()
+        self._gfx_verify_ev = Clock.schedule_once(
+            self._verify_redraw_complete, self.GFX_VERIFY_DELAY
+        )
+
+    def _on_gl_restore(self, *args):
+        """Triggered by Android SDL2 when OpenGL context is recreated."""
+        self._schedule_safe_redraw(delay=self.GFX_RESUME_DELAY)
+
+    def _schedule_safe_redraw(self, delay=None):
+        if delay is None:
+            delay = self.GFX_RESUME_DELAY
+        self._cancel_gfx_timers()
+        self._gfx_resume_ev = Clock.schedule_once(
+            self._perform_safe_resume_redraw, delay
+        )
+
+    def _perform_safe_resume_redraw(self, dt=0):
+        self._gfx_resume_ev = None
+        try:
+            if hasattr(Window, 'update_viewport'):
+                Window.update_viewport()
+        except Exception:
+            pass
+
+        try:
+            # 1. Active sub-app/profile: re-attach detached root widget & resume cleanly
+            if self.current_screen == 'profile':
+                if self._paused_profile_widget is not None and not self.root_layout.children:
+                    self.root_layout.add_widget(self._paused_profile_widget)
+                    self._paused_profile_widget = None
+                self._gfx_cleared = False
+                self._paused_screen = None
+                self._nudge_canvas()
+                if self.current_sub_app and hasattr(self.current_sub_app, 'on_resume'):
+                    try:
+                        self.current_sub_app.on_resume()
+                    except Exception:
+                        pass
+                self._gfx_verify_ev = Clock.schedule_once(
+                    self._verify_redraw_complete, self.GFX_VERIFY_DELAY
+                )
+                return
+
+            # 2. Runner screen cleared during pause: progressive row-by-row redraw
+            if self._gfx_cleared or not self.root_layout.children:
+                target = self._paused_screen or self.current_screen
+                self._gfx_cleared = False
+                self._paused_screen = None
+                if target == 'settings':
+                    self.get_extension_module("setting").open_settings_screen(self)
+                elif target == 'remove':
+                    self.show_remove_profiles()
+                elif target == 'ext_manager':
+                    self.get_extension_module("setting").open_manage_extensions(self)
+                else:
+                    self.show_home()
+                self._nudge_canvas()
+            else:
+                # 3. Screen kept alive (e.g. active Popup / Card Editor): gentle single repaint
+                Window.clearcolor = self.get_bg_color()
+                self._nudge_canvas()
+        except Exception as e:
+            print(f"[gfx-redraw] error: {e}")
+            self._gfx_cleared = False
+            self._paused_screen = None
+            self.show_home()
+
+        self._gfx_verify_ev = Clock.schedule_once(
+            self._verify_redraw_complete, self.GFX_VERIFY_DELAY
+        )
+
+    def _nudge_canvas(self):
+        try:
+            self.root_layout.do_layout()
+            self.root_layout.canvas.ask_update()
+            Window.canvas.ask_update()
+            for child in list(Window.children):
+                if child is not self.root_layout and hasattr(child, 'canvas'):
+                    if hasattr(child, 'do_layout'):
+                        child.do_layout()
+                    child.canvas.ask_update()
+        except Exception:
+            pass
+
+    def _verify_redraw_complete(self, dt=0):
+        """Lightweight safety check; does nothing if screen is already rendered."""
+        self._gfx_verify_ev = None
+        try:
+            if not self.root_layout.children:
+                if self.current_screen == 'profile' and self._paused_profile_widget is not None:
+                    self.root_layout.add_widget(self._paused_profile_widget)
+                    self._paused_profile_widget = None
+                elif self.current_screen != 'profile':
+                    self.show_home()
+                self._nudge_canvas()
+        except Exception:
+            pass
 
     # ================================================================
     #  CORE MODULE & EXTENSION LOADER
@@ -2360,29 +2566,42 @@ def build_widget(app):
         return found
 
     # ================================================================
-    #  LIFECYCLE & ANDROID SYSTEM BACK NAVIGATION
+    #  LIFECYCLE (Clear Graphics on Pause -> Safe Delayed Redraw on Resume)
     # ================================================================
     def on_pause(self):
-        if self.current_sub_app and hasattr(self.current_sub_app, 'on_pause'):
-            try:
-                self.current_sub_app.on_pause()
-            except Exception:
-                pass
+        self._cancel_gfx_timers()
+
+        if self.current_screen == 'profile':
+            if self.current_sub_app and hasattr(self.current_sub_app, 'on_pause'):
+                try:
+                    self.current_sub_app.on_pause()
+                except Exception:
+                    pass
+            # Detach sub-app root widget while in background/Recents to free GPU draw passes
+            if self.root_layout.children:
+                self._paused_profile_widget = self.root_layout.children[0]
+                self.root_layout.clear_widgets()
+                self._gfx_cleared = True
+        elif self.current_screen in ('home', 'settings', 'remove', 'ext_manager'):
+            # Keep open modal popups (like Code Editor) intact so unsaved text is not lost
+            if not self._has_open_modal():
+                self._dismiss_focused_input()
+                self._paused_screen = self.current_screen
+                self._unbind_and_cancel_widgets(self.root_layout)
+                self.root_layout.clear_widgets()
+                self._gfx_cleared = True
+
+        try:
+            gc.collect()
+        except Exception:
+            pass
         return True
 
     def on_resume(self):
-        if self.current_sub_app and hasattr(self.current_sub_app, 'on_resume'):
-            try:
-                self.current_sub_app.on_resume()
-            except Exception:
-                pass
-        elif self.current_screen == 'settings':
-            Clock.schedule_once(
-                lambda dt: self.get_extension_module("setting").open_settings_screen(self),
-                0.1,
-            )
+        self._schedule_safe_redraw(delay=self.GFX_RESUME_DELAY)
 
     def on_stop(self):
+        self._cancel_gfx_timers()
         if self._active_profile_root or self.current_sub_app:
             self._cleanup_profile(self._active_profile_root)
 
@@ -2568,6 +2787,7 @@ def build_widget(app):
     #  REMOVE PROFILES SCREEN
     # ================================================================
     def show_remove_profiles(self, *args):
+        self._cancel_gfx_timers()
         self._sync_profiles()
         self.current_screen = 'remove'
         Window.clearcolor = self.get_bg_color()
@@ -2709,7 +2929,7 @@ def build_widget(app):
         self.show_remove_profiles()
 
     # ================================================================
-    #  IMPORT PROFILE FLOW (Safe 0.35s Resume Delay)
+    #  IMPORT PROFILE FLOW (Safe 0.45s Delay After Resume Redraw)
     # ================================================================
     def _pick_file(self, *args):
         if platform != 'android':
@@ -2734,7 +2954,7 @@ def build_widget(app):
                 uri = data.getData()
                 if uri is not None:
                     Clock.schedule_once(
-                        lambda dt, u=uri: self._import_uri(u), 0.35
+                        lambda dt, u=uri: self._import_uri(u), 0.45
                     )
 
         activity.bind(on_activity_result=on_result)
@@ -3103,6 +3323,10 @@ def build_widget(app):
         return base
 
     def run_profile(self, profile_path):
+        self._cancel_gfx_timers()
+        self._paused_profile_widget = None
+        self._gfx_cleared = False
+
         if self._active_profile_root or self.current_sub_app:
             self._cleanup_profile(self._active_profile_root)
 
@@ -3248,6 +3472,9 @@ def build_widget(app):
         self.root_layout.add_widget(box)
 
     def _cleanup_profile(self, profile_path):
+        self._paused_profile_widget = None
+        self._gfx_cleared = False
+
         if self.current_sub_app is not None:
             try:
                 if hasattr(self.current_sub_app, 'dispatch'):
