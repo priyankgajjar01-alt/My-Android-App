@@ -36,6 +36,7 @@ Window.clearcolor = DEFAULT_BG_COLOR
 DOWNLOAD_DIR = "/storage/emulated/0/Download"
 REQ_IMPORT_BACKUP = 501
 REQ_IMPORT_EXT = 502
+REQ_IMPORT_MAIN = 504
 
 DEFAULT_SETTINGS = {
     "version": 6,
@@ -124,6 +125,7 @@ class RunnerApp(App):
         self.edit_ui_mode = False
         self.show_hidden = False
         self.defer_initial_render = False
+        self._restoring_lock = False
 
         self._picking = False
         self.loaded_extensions = []  # list of (fname, mod_name, mod)
@@ -159,8 +161,9 @@ class RunnerApp(App):
     # ================================================================
     #  CLEAN ANDROID PROCESS RELAUNCH
     # ================================================================
-    def relaunch_app(self, *args):
-        self.save_settings()
+    def relaunch_app(self, *args, save=True):
+        if save and not getattr(self, '_restoring_lock', False):
+            self.save_settings()
         if platform == 'android':
             def _do_restart():
                 try:
@@ -189,12 +192,13 @@ class RunnerApp(App):
             except Exception:
                 _do_restart()
         else:
+            self._restoring_lock = False
             self.settings = self.load_settings()
             self.reload_extensions(trigger_start=True)
             self.show_home()
 
     # ================================================================
-    #  SETTINGS STORAGE
+    #  SETTINGS STORAGE (Atomic Write + Restore Lock Safe)
     # ================================================================
     def load_settings(self):
         data = json.loads(json.dumps(DEFAULT_SETTINGS))
@@ -209,10 +213,14 @@ class RunnerApp(App):
         return data
 
     def save_settings(self):
+        if getattr(self, '_restoring_lock', False):
+            return
         try:
             os.makedirs(self.user_data_dir, exist_ok=True)
-            with open(self.setting_file, 'w', encoding='utf-8') as f:
+            tmp_path = self.setting_file + ".tmp"
+            with open(tmp_path, 'w', encoding='utf-8') as f:
                 json.dump(self.settings, f, indent=2)
+            os.replace(tmp_path, self.setting_file)
         except Exception as e:
             print(f"[core-settings] save failed: {e}")
 
@@ -399,7 +407,8 @@ class RunnerApp(App):
             f"Loaded .txt Extensions: {ext_cnt}  |  Errors: {err_cnt}\n\n"
             f"Tap 'Import' upar to:\n"
             f"1. Import Full Backup (.zip + main.py)\n"
-            f"2. Import Extension Files (.txt)"
+            f"2. Import Extension Files (.txt)\n"
+            f"3. Import Core File (main.py)"
         )
         info = Label(
             text=info_txt, font_size='15sp', halign='center', valign='middle',
@@ -524,27 +533,33 @@ class RunnerApp(App):
             self.msg("Permission Error", str(e))
 
     # ================================================================
-    #  CORE IMPORT POPUP (1. Full Backup ZIP | 2. Extension .txt File)
+    #  CORE IMPORT POPUP (1. Full Backup | 2. Extension | 3. main.py)
     # ================================================================
     def open_import_popup(self, *args):
-        content = BoxLayout(orientation='vertical', padding=dp(14), spacing=dp(12))
+        content = BoxLayout(orientation='vertical', padding=dp(14), spacing=dp(10))
 
         b_full = self.make_button(
             text="1. Import Full Backup (.zip)",
             font_size='15sp', bold=True,
-            size_hint_y=None, height=dp(54),
+            size_hint_y=None, height=dp(52),
             bg_color=(0.82, 0.48, 0.15, 1), radius=dp(12)
         )
         b_ext = self.make_button(
             text="2. Import Extension File (.txt)",
             font_size='15sp', bold=True,
-            size_hint_y=None, height=dp(54),
+            size_hint_y=None, height=dp(52),
             bg_color=(0.12, 0.62, 0.50, 1), radius=dp(12)
+        )
+        b_main = self.make_button(
+            text="3. Import Core File (main.py)",
+            font_size='15sp', bold=True,
+            size_hint_y=None, height=dp(52),
+            bg_color=(0.20, 0.46, 0.78, 1), radius=dp(12)
         )
         b_cancel = self.make_button(
             text="Cancel",
             font_size='14sp', bold=True,
-            size_hint_y=None, height=dp(44),
+            size_hint_y=None, height=dp(42),
             bg_color=(0.35, 0.35, 0.42, 1), radius=dp(10)
         )
 
@@ -552,7 +567,7 @@ class RunnerApp(App):
             title="Import Options",
             content=content,
             size_hint=(0.9, None),
-            height=dp(240),
+            height=dp(296),
         )
 
         b_full.bind(on_release=lambda *a: (
@@ -563,10 +578,15 @@ class RunnerApp(App):
             popup.dismiss(),
             self._launch_picker(REQ_IMPORT_EXT, allow_multiple=True)
         ))
+        b_main.bind(on_release=lambda *a: (
+            popup.dismiss(),
+            self._launch_picker(REQ_IMPORT_MAIN, allow_multiple=False)
+        ))
         b_cancel.bind(on_release=popup.dismiss)
 
         content.add_widget(b_full)
         content.add_widget(b_ext)
+        content.add_widget(b_main)
         content.add_widget(b_cancel)
         popup.open()
 
@@ -622,6 +642,8 @@ class RunnerApp(App):
                 Clock.schedule_once(lambda dt, u=uris[0]: self._restore_full_backup_uri(u), 0.40)
             elif req_code == REQ_IMPORT_EXT:
                 Clock.schedule_once(lambda dt, ul=uris: self._import_extension_uris(ul), 0.40)
+            elif req_code == REQ_IMPORT_MAIN:
+                Clock.schedule_once(lambda dt, u=uris[0]: self._import_main_uri(u), 0.40)
 
         activity.bind(on_activity_result=on_result)
         try:
@@ -664,6 +686,44 @@ class RunnerApp(App):
         finally:
             istream.close()
         return b"".join(chunks)
+
+    # ---- Option 3: Import Core main.py Directly + Auto Relaunch ----
+    def _import_main_uri(self, uri):
+        try:
+            PA = autoclass('org.kivy.android.PythonActivity')
+            resolver = PA.mActivity.getContentResolver()
+            raw_bytes = self._read_uri_bytes(resolver, uri)
+            try:
+                code_txt = raw_bytes.decode('utf-8-sig')
+            except UnicodeDecodeError:
+                code_txt = raw_bytes.decode('latin-1')
+
+            if not code_txt.strip():
+                raise ValueError("Selected main.py file khali chhe.")
+
+            try:
+                compile(code_txt, "main.py", "exec")
+            except SyntaxError as se:
+                raise ValueError(
+                    f"main.py ma Syntax Error chhe (Line {se.lineno}): {se.msg}"
+                )
+
+            dest_path = os.path.join(self.user_data_dir, "main.py")
+            tmp_path = os.path.join(self.user_data_dir, "tmp_main_override.py")
+            with open(tmp_path, 'w', encoding='utf-8') as f:
+                f.write(code_txt)
+            os.replace(tmp_path, dest_path)
+
+            self._restoring_lock = True
+            self.msg(
+                "main.py Updated",
+                "Navu main.py save thai gayu chhe!\nAPK Runner relaunch thai rahyu chhe..."
+            )
+            Clock.schedule_once(lambda dt: self.relaunch_app(save=False), 0.55)
+        except Exception as e:
+            self._restoring_lock = False
+            traceback.print_exc()
+            self.msg("main.py Import Error", str(e))
 
     # ---- Option 2: Import .txt Extension File(s) ----
     def _import_extension_uris(self, uris):
@@ -712,7 +772,7 @@ class RunnerApp(App):
             traceback.print_exc()
             self.msg("Extension Import Error", str(e))
 
-    # ---- Option 1: Import Full Backup (.zip) -> Replace main.py + Auto Relaunch ----
+    # ---- Option 1: Import Full Backup (.zip) -> Safe Restore + Auto Relaunch ----
     def _restore_full_backup_uri(self, uri):
         content = BoxLayout(orientation='vertical', padding=dp(16), spacing=dp(12))
         lbl = Label(text="Reading backup ZIP...", halign='center', valign='middle')
@@ -752,7 +812,7 @@ class RunnerApp(App):
                     istream.close()
 
                 Clock.schedule_once(lambda dt: (
-                    setattr(lbl, 'text', "Verifying ZIP & main.py..."),
+                    setattr(lbl, 'text', "Verifying ZIP, main.py & settings..."),
                     setattr(bar, 'value', 15),
                 ), 0)
 
@@ -761,22 +821,40 @@ class RunnerApp(App):
                     if bad is not None:
                         raise ValueError(f"Corrupt ZIP at: {bad}")
 
-                    valid = []
+                    raw_entries = []
                     for m in zf.infolist():
                         if m.is_dir() or m.filename.startswith("__MACOSX/"):
                             continue
-                        norm_rel = os.path.normpath(m.filename).replace("\\", "/")
-                        if norm_rel.startswith("..") or os.path.isabs(norm_rel):
+                        norm = os.path.normpath(m.filename).replace("\\", "/").lstrip("/")
+                        if not norm or norm.startswith(".."):
                             continue
-                        if (norm_rel in ("main.py", "setting.json")
-                                or norm_rel.startswith("extensions/")
-                                or norm_rel.startswith("profiles/")):
-                            valid.append((m, norm_rel))
+                        raw_entries.append((m, norm))
+
+                    def _is_valid_rel(rel):
+                        return (
+                            rel in ("main.py", "setting.json")
+                            or rel.startswith("extensions/")
+                            or rel.startswith("profiles/")
+                        )
+
+                    valid = [(m, p) for m, p in raw_entries if _is_valid_rel(p)]
+                    if not valid and raw_entries:
+                        # Support ZIP re-compressed inside a single outer folder (e.g. ZArchiver)
+                        prefixes = {p.split("/", 1)[0] for _, p in raw_entries if "/" in p}
+                        if len(prefixes) == 1:
+                            pfx = next(iter(prefixes)) + "/"
+                            stripped = [
+                                (m, p[len(pfx):]) for m, p in raw_entries
+                                if p.startswith(pfx)
+                            ]
+                            valid = [(m, p) for m, p in stripped if _is_valid_rel(p)]
 
                     if not valid:
-                        raise ValueError("Valid backup ZIP nathi (main.py, extensions/, ke profiles/ nathi malya).")
+                        raise ValueError(
+                            "Valid backup ZIP nathi (main.py, setting.json, extensions/, ke profiles/ nathi malya)."
+                        )
 
-                    # Pre-validate main.py BEFORE touching any existing files
+                    # Pre-validate main.py & setting.json BEFORE touching any existing files
                     for member, norm_rel in valid:
                         if norm_rel == "main.py":
                             with zf.open(member, 'r') as src:
@@ -791,6 +869,18 @@ class RunnerApp(App):
                                 raise ValueError(
                                     f"ZIP ma main.py ma Syntax Error chhe (Line {se.lineno}): {se.msg}"
                                 )
+                        elif norm_rel == "setting.json":
+                            with zf.open(member, 'r') as src:
+                                raw_cfg = src.read().decode('utf-8-sig')
+                            try:
+                                parsed = json.loads(raw_cfg)
+                                if not isinstance(parsed, dict):
+                                    raise ValueError("setting.json valid JSON object nathi.")
+                            except Exception as je:
+                                raise ValueError(f"ZIP ma setting.json corrupt chhe: {je}")
+
+                    # Lock settings writes so nothing can overwrite restored setting.json before relaunch
+                    self._restoring_lock = True
 
                     base_abs = os.path.abspath(self.user_data_dir)
                     total = max(1, len(valid))
@@ -808,6 +898,11 @@ class RunnerApp(App):
                                 shutil.copyfileobj(src, dst)
                             os.replace(tmp_main, dest_path)
                             main_updated = True
+                        elif norm_rel == "setting.json":
+                            tmp_cfg = os.path.join(base_abs, "tmp_setting_restore.json")
+                            with zf.open(member, 'r') as src, open(tmp_cfg, 'wb') as dst:
+                                shutil.copyfileobj(src, dst)
+                            os.replace(tmp_cfg, dest_path)
                         else:
                             with zf.open(member, 'r') as src, open(dest_path, 'wb') as dst:
                                 shutil.copyfileobj(src, dst)
@@ -824,14 +919,16 @@ class RunnerApp(App):
                     os.remove(tmp_zip)
 
                 def _trigger_relaunch(dt):
+                    self.settings = self.load_settings()
                     extra = " + main.py" if main_updated else ""
                     lbl.text = f"Restored {restored} files{extra}!\nRelaunching APK Runner..."
                     bar.value = 100
-                    Clock.schedule_once(lambda _dt: self.relaunch_app(), 0.45)
+                    Clock.schedule_once(lambda _dt: self.relaunch_app(save=False), 0.45)
 
                 Clock.schedule_once(_trigger_relaunch, 0.15)
 
             except Exception as e:
+                self._restoring_lock = False
                 traceback.print_exc()
                 if os.path.exists(tmp_zip):
                     try:
@@ -855,9 +952,11 @@ class RunnerApp(App):
     #  CORE FULL EXPORT TO DOWNLOAD/ (.zip includes main.py + all data)
     # ================================================================
     def _find_exportable_main_py(self):
+        here = os.path.abspath(__file__)
         candidates = [
             os.path.join(self.user_data_dir, "main.py"),
-            os.path.abspath(__file__),
+            here,
+            os.path.join(os.path.dirname(here), "main.py"),
             os.path.join(self.original_cwd, "main.py"),
         ]
         for p in candidates:
@@ -871,6 +970,7 @@ class RunnerApp(App):
         items = []
 
         main_src = self._find_exportable_main_py()
+        has_main = bool(main_src)
         if main_src:
             items.append((main_src, "main.py"))
 
@@ -944,6 +1044,7 @@ class RunnerApp(App):
                             ), 0)
 
                 size_kb = max(1, os.path.getsize(final_path) // 1024)
+                main_status = "Included" if has_main else "Missing (Import main.py once)"
 
                 def _done(dt):
                     try:
@@ -953,7 +1054,8 @@ class RunnerApp(App):
                     if used_fallback:
                         self.msg(
                             "Permission Needed",
-                            f"Download folder lock chhe.\nApp folder ma save thayu: {zip_name}\n\n"
+                            f"Download folder lock chhe.\nApp folder ma save thayu: {zip_name}\n"
+                            f"main.py: {main_status}\n\n"
                             "Download ma direct save karva 'All Files Access' allow karo.",
                             [
                                 ("Close", None),
@@ -964,7 +1066,9 @@ class RunnerApp(App):
                         self.msg(
                             "Export Complete",
                             f"Full Backup Download ma save thai gayu!\n\n"
-                            f"File: {zip_name}\nFiles: {total} | Size: {size_kb} KB"
+                            f"File: {zip_name}\n"
+                            f"Files: {total} | Size: {size_kb} KB\n"
+                            f"main.py: {main_status}"
                         )
 
                 Clock.schedule_once(_done, 0.15)
