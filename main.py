@@ -1,4 +1,9 @@
 import os
+
+# Kivy import thaya pehla SDL2 HIDAPI disable karo (OTG hijack fix)
+os.environ["SDL_JOYSTICK_HIDAPI"] = "0"
+os.environ["SDL_HINT_JOYSTICK_HIDAPI"] = "0"
+
 import json
 import importlib.util
 
@@ -60,8 +65,8 @@ def find_extensions_dir():
 
 def load_all_py_extensions(ext_dir):
     """
-    Folder ni badhi .py files load kare 6e ane naam nahi,
-    pan code na classes/functions parthi role detect kare 6e.
+    Folder ni badhi .py files load kare 6e ane file name nahi,
+    pan andar na classes/functions parthi role detect kare 6e.
     """
     roles = {
         "grafics": None,
@@ -228,7 +233,7 @@ class GamepadHC05App(App):
             except Exception as e:
                 print(f"Plugin hook error ({fname}):", e)
 
-        # Bind Kivy native USB/OTG Gamepad events
+        # Bind Kivy native USB/OTG Gamepad events (fallback for Pydroid3/Desktop)
         Window.bind(
             on_joy_axis=self.usb.on_joy_axis,
             on_joy_hat=self.usb.on_joy_hat,
@@ -284,10 +289,21 @@ class GamepadHC05App(App):
         pkt = self.bt.build_packet(mod_data)
         self.ui.update_ui(mod_data, pkt)
 
+    def on_pause(self):
+        # Android par app background ma jay to crash na thay ane resume support rahe
+        return True
+
+    def on_resume(self):
+        if hasattr(self, "usb") and hasattr(self.usb, "on_app_resume"):
+            self.usb.on_app_resume()
+        return True
+
     def on_stop(self):
         if self._ui_ev:
             self._ui_ev.cancel()
         if hasattr(self, "usb"):
+            if hasattr(self.usb, "cleanup"):
+                self.usb.cleanup()
             Window.unbind(
                 on_joy_axis=self.usb.on_joy_axis,
                 on_joy_hat=self.usb.on_joy_hat,
