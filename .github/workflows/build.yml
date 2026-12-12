@@ -1,16 +1,9 @@
-name: Build APK Runner
+name: Build GP310 HC05 APK (p4a)
 
 on:
   push:
     branches: [ main ]
-    paths-ignore:
-      - 'version.txt'
-      - '*.apk'
-      - 'apk/*.apk'
   workflow_dispatch:
-
-permissions:
-  contents: write
 
 jobs:
   build-apk:
@@ -19,256 +12,104 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Setup Python 3.10
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.10'
 
       - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
-          java-version: '17'
+          distribution: temurin
+          java-version: "17"
 
-      - name: Install system dependencies
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install system build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            git zip unzip wget curl ca-certificates autoconf automake \
-            libtool m4 patch pkg-config zlib1g-dev libncurses5-dev \
-            libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev \
-            build-essential ccache libltdl-dev lld fonts-dejavu-core
+            autoconf automake build-essential ccache cmake git \
+            libffi-dev libltdl-dev libssl-dev libtool patch \
+            pkg-config unzip zip zlib1g-dev
 
-      - name: Setup Android SDK and NDK 25.1
+      - name: Install Android SDK 34 & NDK 25.1
         run: |
-          java -version
-          export ANDROIDSDK="$HOME/android-sdk"
-          mkdir -p "$ANDROIDSDK/cmdline-tools"
-          cd "$ANDROIDSDK/cmdline-tools"
-
-          wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O tools.zip
-          unzip -q tools.zip
-          mv cmdline-tools latest
-          rm -f tools.zip
-
-          export PATH="$ANDROIDSDK/cmdline-tools/latest/bin:$ANDROIDSDK/platform-tools:$PATH"
-
-          yes | sdkmanager --sdk_root="$ANDROIDSDK" --licenses > /dev/null 2>&1 || true
-          sdkmanager --sdk_root="$ANDROIDSDK" \
+          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_DIR" >> $GITHUB_ENV
+          SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" \
             "platform-tools" \
             "platforms;android-34" \
             "build-tools;34.0.0" \
             "ndk;25.1.8937393"
 
-          echo "ANDROIDSDK=$ANDROIDSDK" >> $GITHUB_ENV
-          echo "ANDROID_HOME=$ANDROIDSDK" >> $GITHUB_ENV
-          echo "ANDROID_SDK_ROOT=$ANDROIDSDK" >> $GITHUB_ENV
-          echo "ANDROIDNDK=$ANDROIDSDK/ndk/25.1.8937393" >> $GITHUB_ENV
-          echo "ANDROIDAPI=34" >> $GITHUB_ENV
-          echo "NDKAPI=24" >> $GITHUB_ENV
-          echo "GRADLE_OPTS=-Xmx2048m -Dorg.gradle.daemon=false" >> $GITHUB_ENV
-          echo "$ANDROIDSDK/cmdline-tools/latest/bin" >> $GITHUB_PATH
-          echo "$ANDROIDSDK/platform-tools" >> $GITHUB_PATH
-          echo "$ANDROIDSDK/build-tools/34.0.0" >> $GITHUB_PATH
-
-      - name: Install Python build tools
+      - name: Install python-for-android & tools
         run: |
-          python -m pip install --upgrade pip wheel
-          pip install \
-            setuptools==69.5.1 \
-            cython==0.29.36 \
-            python-for-android==2024.1.21 \
-            pillow
+          pip install --upgrade pip wheel setuptools
+          pip install "cython==0.29.36" python-for-android pillow
 
-      - name: Auto-increment version
-        id: version
+      - name: Prepare clean app_src folder
         run: |
-          if [ ! -f version.txt ]; then
-            echo "1.0.0" > version.txt
-          fi
-          CURRENT=$(tr -d '[:space:]' < version.txt)
-          IFS='.' read -r MAJOR MINOR PATCH <<< "$CURRENT"
-          MAJOR=${MAJOR:-1}
-          MINOR=${MINOR:-0}
-          PATCH=${PATCH:-0}
-          NEXT="${MAJOR}.${MINOR}.$((PATCH + 1))"
-          echo "$NEXT" > version.txt
-          echo "APP_VERSION=$NEXT" >> $GITHUB_ENV
-          echo "Building version: $NEXT"
+          rm -rf app_src
+          mkdir -p app_src
+          cp main.py app_src/
+          if [ -f setting.json ]; then cp setting.json app_src/; fi
+          for d in extensions Extensions extentions Extentions; do
+            if [ -d "$d" ]; then
+              cp -r "$d" app_src/extensions
+              break
+            fi
+          done
+          ls -la app_src app_src/extensions
 
-      - name: Prepare source and generate Cyan Logo (R) & Splash Screen
+      - name: Generate App Icon (if icon.png missing)
         run: |
-          rm -rf build_src
-          mkdir -p build_src
-
-          if [ -f "main.py" ]; then
-            cp main.py build_src/main.py
-          elif [ -f "Main.py" ]; then
-            cp Main.py build_src/main.py
-          else
-            echo "Error: main.py not found in repository root!"
-            exit 1
-          fi
-
           python3 - << 'EOF'
           import os
-          from PIL import Image, ImageDraw, ImageFont
-
-          BG = (0, 0, 0)           # Pure Black
-          CYAN = (100, 255, 218)   # Solid Cyan-Mint
-
-          def load_font(size):
-              candidates = [
-                  "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-                  "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-                  "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
-              ]
-              for path in candidates:
-                  if os.path.exists(path):
-                      return ImageFont.truetype(path, size)
-              return ImageFont.load_default()
-
-          def draw_r_badge(draw, x0, y0, box_size):
-              radius = int(box_size * 0.20)
-              stroke = max(10, int(box_size * 0.045))
-              draw.rounded_rectangle(
-                  [x0, y0, x0 + box_size, y0 + box_size],
-                  radius=radius,
-                  outline=CYAN,
-                  width=stroke,
-              )
-
-              font_r = load_font(int(box_size * 0.72))
-              bbox = draw.textbbox((0, 0), "R", font=font_r)
-              tw = bbox[2] - bbox[0]
-              th = bbox[3] - bbox[1]
-              tx = x0 + (box_size - tw) / 2 - bbox[0]
-              ty = y0 + (box_size - th) / 2 - bbox[1]
-              draw.text((tx, ty), "R", fill=CYAN, font=font_r)
-
-          # 1. Main APK Logo (icon.png): 512x512 — Cyan R only
-          icon_size = 512
-          icon = Image.new("RGB", (icon_size, icon_size), BG)
-          idraw = ImageDraw.Draw(icon)
-          pad = 42
-          draw_r_badge(idraw, pad, pad, icon_size - (pad * 2))
-          icon.save("build_src/icon.png", "PNG")
-          print("Generated build_src/icon.png")
-
-          # 2. Splash Screen (presplash.png): 1080x1920 — Top R Logo + Bottom APK Runner
-          sw, sh = 1080, 1920
-          splash = Image.new("RGB", (sw, sh), BG)
-          sdraw = ImageDraw.Draw(splash)
-
-          logo_box = 520
-          gap = 85
-          title_text = "APK Runner"
-
-          font_size = 130
-          while font_size > 40:
-              tfont = load_font(font_size)
-              tbbox = sdraw.textbbox((0, 0), title_text, font=tfont)
-              tw = tbbox[2] - tbbox[0]
-              if tw <= sw * 0.64:
-                  break
-              font_size -= 2
-
-          th = tbbox[3] - tbbox[1]
-          total_height = logo_box + gap + th
-          start_y = (sh - total_height) / 2
-
-          logo_x = (sw - logo_box) / 2
-          draw_r_badge(sdraw, logo_x, start_y, logo_box)
-
-          text_x = (sw - tw) / 2 - tbbox[0]
-          text_y = start_y + logo_box + gap - tbbox[1]
-          sdraw.text((text_x, text_y), title_text, fill=CYAN, font=tfont)
-
-          splash.save("build_src/presplash.png", "PNG")
-          print("Generated build_src/presplash.png")
+          if not os.path.exists("icon.png"):
+              from PIL import Image, ImageDraw
+              img = Image.new("RGBA", (512, 512), (0, 0, 0, 255))
+              d = ImageDraw.Draw(img)
+              d.rounded_rectangle([24, 24, 488, 488], radius=96, fill=(11, 15, 20, 255), outline=(0, 255, 200, 255), width=14)
+              d.ellipse([110, 180, 230, 300], outline=(0, 255, 200, 255), width=12)
+              d.ellipse([152, 222, 188, 258], fill=(0, 255, 200, 255))
+              d.ellipse([282, 180, 402, 300], outline=(0, 255, 200, 255), width=12)
+              d.ellipse([324, 222, 360, 258], fill=(0, 255, 200, 255))
+              d.rounded_rectangle([160, 345, 352, 385], radius=20, fill=(0, 255, 200, 255))
+              img.save("icon.png")
+              print("Generated icon.png")
           EOF
 
-          ls -lh build_src/
-
-      - name: Build APK with python-for-android
+      - name: Build APK with p4a
         run: |
+          APP_VER="1.0.${{ github.run_number }}"
           p4a apk \
-            --private build_src \
-            --package=com.gai.apk_runner \
-            --name="APK Runner" \
-            --version=${{ env.APP_VERSION }} \
-            --dist-name=apk_runner \
+            --private "$GITHUB_WORKSPACE/app_src" \
+            --package=com.gai.gp310_hc05 \
+            --name="GP310 HC05" \
+            --version="$APP_VER" \
             --bootstrap=sdl2 \
-            --requirements=python3,kivy,pyjnius,android,pillow \
+            --requirements=python3,kivy,pyjnius,android \
             --arch=arm64-v8a \
-            --sdk-dir="$ANDROIDSDK" \
-            --ndk-dir="$ANDROIDNDK" \
             --android-api=34 \
+            --minsdk=24 \
             --ndk-api=24 \
+            --sdk-dir="$ANDROID_HOME" \
+            --ndk-dir="$ANDROID_HOME/ndk/25.1.8937393" \
             --orientation=portrait \
-            --icon=build_src/icon.png \
-            --presplash=build_src/presplash.png \
-            --presplash-color="#000000" \
-            --permission=INTERNET \
-            --permission=ACCESS_NETWORK_STATE \
-            --permission=ACCESS_WIFI_STATE \
-            --permission=CHANGE_WIFI_STATE \
+            --icon="$GITHUB_WORKSPACE/icon.png" \
+            --no-byte-compile-python \
             --permission=BLUETOOTH \
             --permission=BLUETOOTH_ADMIN \
-            --permission=FOREGROUND_SERVICE \
-            --permission=FOREGROUND_SERVICE_DATA_SYNC \
-            --permission=FOREGROUND_SERVICE_CONNECTED_DEVICE \
-            --permission=WAKE_LOCK \
-            --permission=RECEIVE_BOOT_COMPLETED \
-            --permission=ACCESS_FINE_LOCATION \
-            --permission=ACCESS_COARSE_LOCATION \
-            --permission=CAMERA \
-            --permission=RECORD_AUDIO \
-            --permission=READ_EXTERNAL_STORAGE \
-            --permission=WRITE_EXTERNAL_STORAGE \
-            --permission=MANAGE_EXTERNAL_STORAGE \
-            --permission=READ_MEDIA_IMAGES \
-            --permission=READ_MEDIA_VIDEO \
-            --permission=READ_MEDIA_AUDIO \
-            --permission=BODY_SENSORS \
-            --permission=POST_NOTIFICATIONS \
             --permission=BLUETOOTH_CONNECT \
             --permission=BLUETOOTH_SCAN \
-            --permission=BLUETOOTH_ADVERTISE \
-            --permission=NEARBY_WIFI_DEVICES
+            --permission=ACCESS_FINE_LOCATION \
+            --debug
+          ls -lh *.apk
 
-          mkdir -p output
-          APK_FILE=$(ls -t *.apk | head -n 1)
-          if [ -z "$APK_FILE" ]; then
-            echo "Error: No APK file generated!"
-            exit 1
-          fi
-          mv "$APK_FILE" "output/APK_Runner_v${{ env.APP_VERSION }}.apk"
-          ls -lh output/
-
-      - name: Upload APK artifact
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: APK_Runner_v${{ env.APP_VERSION }}
-          path: output/*.apk
-          retention-days: 30
-
-      - name: Replace old APK and push new APK to apk folder
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-
-          git rm -f --ignore-unmatch *.apk apk/*.apk
-          rm -f *.apk apk/*.apk
-
-          mkdir -p apk
-          cp "output/APK_Runner_v${{ env.APP_VERSION }}.apk" "apk/APK_Runner_v${{ env.APP_VERSION }}.apk"
-          rm -rf build_src output
-
-          git add version.txt "apk/APK_Runner_v${{ env.APP_VERSION }}.apk"
-          git commit -m "Add apk/APK_Runner_v${{ env.APP_VERSION }}.apk [skip ci]"
-          git pull --rebase origin "${{ github.ref_name }}"
-          git push origin "HEAD:${{ github.ref_name }}"
+          name: GP310-HC05-APK-v1.0.${{ github.run_number }}
+          path: "*.apk"
