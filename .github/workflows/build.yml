@@ -29,8 +29,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             autoconf automake build-essential ccache cmake git \
-            libffi-dev libltdl-dev libssl-dev libtool patch \
-            pkg-config unzip zip zlib1g-dev
+            libffi-dev libltdl-dev libncurses5-dev libssl-dev libtool \
+            lld patch pkg-config unzip zip zlib1g-dev
 
       - name: Install Android SDK 34 & NDK 25.1
         run: |
@@ -44,10 +44,22 @@ jobs:
             "build-tools;34.0.0" \
             "ndk;25.1.8937393"
 
-      - name: Install python-for-android & tools
+      - name: Lock compatible pip/setuptools/cython & install p4a
         run: |
-          pip install --upgrade pip wheel setuptools
-          pip install "cython==0.29.36" python-for-android pillow
+          cat << 'EOF' > "$GITHUB_WORKSPACE/p4a-constraints.txt"
+          setuptools==69.5.1
+          cython==0.29.36
+          wheel==0.43.0
+          packaging==24.1
+          build==1.2.1
+          EOF
+
+          export PIP_CONSTRAINT="$GITHUB_WORKSPACE/p4a-constraints.txt"
+          echo "PIP_CONSTRAINT=$GITHUB_WORKSPACE/p4a-constraints.txt" >> $GITHUB_ENV
+
+          python3 -m pip install "pip<25"
+          python3 -m pip install setuptools wheel cython packaging build
+          python3 -m pip install "python-for-android==2024.01.21" pillow
 
       - name: Prepare clean app_src folder
         run: |
